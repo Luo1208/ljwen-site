@@ -1,27 +1,41 @@
-# 空想阁 · LJWen — 长期维护协作规范（AGENTS.md）
+# 空想阁 · LJWen（https://ljwen.com）
 
-本仓库为个人长期主题网站 **`https://ljwen.com`**（**空想阁 · LJWen / Cabinet of Reverie**）及其独立藏录专题子站（如 **`https://ljwen.com/xinggui/`**《星轨手记 · OrbitManual》）的统一工程工作区。
+个人长期主题网站统一工作区，公开代码仓：`https://github.com/Luo1208/ljwen-site`。
+包含两个核心站点，均以纯静态方式构建、零海外 CDN，托管于容器化 Caddy 2（TLS 1.3 + HTTP/2）：
 
-## 必读上下文指针
+- **主站 `空想阁 · LJWen`**（`main/` → `https://ljwen.com`）：双模式个人空间。桌面 `>= 960px` 且硬件 WebGL2 默认进入 **HI-FI** 实时 3D 雨夜书房（Vanilla Three.js + Cycles 双态光照 + GPU 高度场雨窗 + 24 实体工位）；移动端 `< 960px`、软渲染器及深链路由零等待进入 **LO-FI** 暖棉纸阅读层（OKLCH 色阶 + W3C CLREQ + 5 套浏览器交互造物 + 5 篇交互图版手记 + A4 `@media print`，**0 字节下载 3D 资源**）。
+- **藏录独立子站《星轨手记 · OrbitManual》**（`subsites/xinggui/` → `https://ljwen.com/xinggui/`）：哈苏暗房美学下的深空航天器科普观测台（J2000 太阳系实时星历、火星光速延迟遥控、1:1 三槽位实物尺度、18 款深空探测器暗房标本灯箱）。
 
-- **统一术语表**：改动文案、架构或文档前先读 [GLOSSARY.md](GLOSSARY.md)。
-- **编码与扩展手册**：新增手记、新增造物工具、挂载新独立子站或更新字体子集前先读 [CODING_STANDARDS.md](CODING_STANDARDS.md)。
-- **架构决策记录**：查看 [docs/adr/](docs/adr/)（当前生效主线为 [ADR-0002](docs/adr/0002-v2-3d-study-production-architecture.md)）。
+## 工作区边界（冷启动必知）
 
-## 不可违反的工程红线
+| 路径 | 职责与不可踩坑边界 |
+| :--- | :--- |
+| `main/` | 主站源码（React 19 + TS + Vite 6 + Three.js）；构建插件自动生成 20 个静态 HTML 路由、`404.html` 与 `.glb.gz` |
+| `subsites/<slug>/` | 独立专题子站唯一源码槽位（当前为 `xinggui/`）；`main/public/<slug>/` 为构建派生镜像，**一律改 `subsites/`，勿手工改 `main/public/<slug>/`** |
+| `scripts/` | 顶层工程自动化：守卫门禁、全量构建、开发预览、安全部署 |
+| `.env.deploy` 与 `main/public/audio/vinyl/*.mp3` | 本机私有/版权保留文件，已由 `.gitignore` 拦截不入公开仓，随 `D:\Note\Obsidian\` 整包迁移并参与线上打包 |
 
-1. **零入口脱敏与隐私红线**：仓库、构建产物与公网站点严禁出现源站公网 IP、SSH 端口、密码、私钥、含本机用户名的绝对路径、手机号、精确生日与私人邮箱；公开联络入口限定为 `me@ljwen.com` 与 `https://github.com/Luo1208`。私有部署参数仅存于被 `.gitignore` 忽略的本地 `.env.deploy`。
-2. **国内直连零墙外依赖**：主站与所有子站严禁引用 Google Fonts 或任何海外被墙 CDN；中英文字体必须本地子集化自托管（WOFF2），媒体资产经压缩优化并携带显式宽高。
-3. **双模式性能与体验底线**：桌面端（`>= 960px` + 硬件 WebGL2）承载 HI-FI 3D 雨夜书房；移动端（`< 960px`）、软渲染器及直达内容路由零等待进入 LO-FI 暖棉纸版，严禁在 LO-FI / 移动端拉取 Three.js 或 3D 资产。
-4. **提交前确定性门禁**：本仓启用 `.githooks/pre-commit`，每次提交自动执行 `node scripts/check_guardrails.mjs`（检查隐私脱敏、零外链 CDN、零版权音轨/大二进制误入、零硬编码绝对路径与数据契约一致性）。发版前另须跑通 `pwsh -File scripts/build-all.ps1` 与 `main/scripts/check-production.mjs`。
-5. **稳妥部署边界**：执行 `pwsh -File scripts/deploy.ps1` 仅更新远程静态目录（如 `/srv/caddy/site/`），不得擅自修改服务端 `Caddyfile` 既有 HTTPS / `protocols h1 h2` / HTTP/3 禁用与缓存策略；上线后必须验证公网 `HTTP 200` 与控制台零报错。
+## 按需查阅指针（Context Pointers）
 
-## Agent skills
+- 撰写页面文案、标题、术语或对外描述 → 先读 [GLOSSARY.md](GLOSSARY.md)
+- 新增手记、新增造物、挂载新独立子站或重裁本地 WOFF2 字体 → 先读 [CODING_STANDARDS.md](CODING_STANDARDS.md)
+- 调整双模式分流、3D 渲染管线、静态多页路由或部署架构 → 先读 [docs/adr/0002-v2-3d-study-production-architecture.md](docs/adr/0002-v2-3d-study-production-architecture.md)
+- 开展多轮探索、建地图或记录规格书（存 `.scratch/<slug>/`，已 gitignore）→ 先读 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)
+- 维护术语表或新增 ADR → 遵守 [docs/agents/domain.md](docs/agents/domain.md)
 
-### Issue tracker
+## 标准工作流命令
 
-本仓库的探索地图、规格书（Spec）与决策票以本地 Markdown 存放在 `.scratch/<feature-slug>/`（已被 `.gitignore` 忽略，不污染公开仓历史）。详见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
+```powershell
+pwsh -File scripts/dev.ps1                      # 本地开发预览主站（子站加 -Target xinggui）
+pwsh -File scripts/build-all.ps1                # 全量构建：自动编全部子站并镜像 -> 编主站 -> 跑守卫
+node scripts/check_guardrails.mjs --full        # 隐私/零外链/数据契约 + 主子站双端 tsc 类型检查
+node main/scripts/check-production.mjs          # 模拟无 SPA fallback 静态服的 Playwright 实机验收
+pwsh -File scripts/deploy.ps1                   # 读取 .env.deploy 安全更新远程静态目录并验证 HTTP 200
+```
 
-### Domain docs
+## 工程红线
 
-采用单上下文（single-context）领域文档结构：根目录维护唯一 [GLOSSARY.md](GLOSSARY.md) 与 [docs/adr/](docs/adr/)。详见 [docs/agents/domain.md](docs/agents/domain.md)。
+1. **公开仓零隐私与零凭据泄露**：对外仅公开 `me@ljwen.com` 与 `https://github.com/Luo1208`；提交前自动运行 `.githooks/pre-commit` 拦死公网 IP、手机号、私人邮箱、私钥、本机用户名路径、`.env.deploy` 与黑胶 MP3。本仓 Git 作者邮箱保持为 GitHub noreply 地址。
+2. **国内直连零墙外依赖**：所有字体与媒体本地压缩自托管，改动中文文案后须重跑字体子集脚本核验 0 缺字。
+3. **双模式零回归**：保持 LO-FI / `< 960px` / 软渲染器 0 字节拉取 Three.js 与 3D 资产。
+4. **安全部署边界**：`scripts/deploy.ps1` 仅原地刷新远程静态目录（保护 Docker bind-mount inode），保持服务端 `Caddyfile` 既有 HTTPS / `protocols h1 h2` / 缓存策略不变。
