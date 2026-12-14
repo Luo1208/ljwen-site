@@ -1,0 +1,37 @@
+# 依赖与构建产物（凭 package-lock.json 与构建脚本原地重建）
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 子站同步到主站的派生构建副本（唯一数据源在 subsites/<slug>/，由 scripts/build-all.ps1 生成）
+/main/public/xinggui/
+
+# 黑胶曲目音频（留存本机与线上服务器，不推入公开 GitHub 仓库）
+/main/public/audio/vinyl/*.mp3
+
+# 本地私有部署配置与凭据（仅保留脱敏模板 .env.deploy.example）
+.env
+.env.*
+!.env.example
+!.env.deploy.example
+
+# 探索地图、草稿与本地验证产物
+/.scratch/
+/docs/qa/
+*.log
+*.tmp
+
+# Blender 本地烘焙缓存与原始大体积中间文件（仅追踪 .py 脚本）
+/main/blender/**/*.glb
+/main/blender/**/*.blend
+/main/blender/**/*.blend1
+/main/blender/**/*.npy
+/main/blender/**/*.exr
+/main/blender/stage2_tmp/
+/main/raw-assets/
+
+# Python 与系统垃圾
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db

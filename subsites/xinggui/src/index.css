@@ -1,0 +1,383 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Self-hosted display, CJK, and telemetry webfonts under /xinggui/fonts/ (zero external CDN) */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/xinggui/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/xinggui/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/xinggui/fonts/cormorant-garamond-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/xinggui/fonts/cormorant-garamond-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Chinese faces and their disjoint character ranges live in entry-fonts.css. */
+:root {
+  color-scheme: dark;
+
+  /* Direction B: Hasselblad Film Darkroom × Borderless Optical Viewfinder (OKLCH calibrated) */
+  --film-ground: #08090c;
+  --film-chamber: #0d0f14;
+  --film-surface: #12151c;
+  --film-elevated: #181c24;
+  --film-hairline: rgba(244, 240, 232, 0.11);
+  --film-hairline-warm: rgba(230, 168, 92, 0.28);
+
+  --starlight: #f4f0e8;
+  --stone-muted: #a39e95;
+  --stone-dim: #8e8981;
+  --visor-amber: #e6a85c;
+  --vermilion: #b8321a;
+  --vermilion-bright: #e04a2f;
+
+  /* Mapped shadcn semantic tokens */
+  --background: #08090c;
+  --foreground: #f4f0e8;
+  --card: #0e1015;
+  --card-foreground: #f4f0e8;
+  --popover: #11141a;
+  --popover-foreground: #f4f0e8;
+  --primary: #b8321a;
+  --primary-foreground: #faf7f0;
+  --secondary: #151820;
+  --secondary-foreground: #f4f0e8;
+  --muted: #11141a;
+  --muted-foreground: #a39e95;
+  --accent: #1a1e28;
+  --accent-foreground: #f4f0e8;
+  --destructive: #c93b22;
+  --destructive-foreground: #faf7f0;
+  --border: rgba(244, 240, 232, 0.11);
+  --input: rgba(244, 240, 232, 0.22);
+  --ring: #e6a85c;
+  --radius: 0px;
+
+  /* Typography voices */
+  --font-display: "Cormorant Garamond", "Noto Serif SC", "Source Han Serif SC",
+    "Songti SC", Georgia, serif;
+  --font-sans: "Noto Sans SC", "Source Han Sans SC", "PingFang SC",
+    system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Emil Kowalski tactile motion curves (strong ease-out, compositor-only) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-fast: 150ms;
+  --dur-base: 240ms;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-serif: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+}
+
+@layer base {
+  html {
+    background-color: var(--film-ground);
+    color: var(--starlight);
+    font-family: var(--font-sans);
+    text-autospace: normal;
+    line-break: strict;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: auto;
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
+  body {
+    background-color: var(--film-ground);
+    background-image:
+      radial-gradient(62% 52% at 68% 36%, rgba(36, 26, 18, 0.22) 0%, transparent 72%),
+      radial-gradient(48% 48% at 18% 82%, rgba(28, 22, 18, 0.14) 0%, transparent 70%);
+    color: var(--starlight);
+    min-height: 100dvh;
+    overflow-x: clip;
+    caret-color: var(--visor-amber);
+    -webkit-tap-highlight-color: rgba(230, 168, 92, 0.2);
+  }
+
+  ::selection {
+    background-color: rgba(201, 59, 34, 0.42);
+    color: #faf7f0;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #08090c;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(244, 240, 232, 0.18);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(230, 168, 92, 0.46);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+    color: var(--starlight);
+  }
+
+  section[id],
+  article[id],
+  footer[id] {
+    scroll-margin-top: 64px;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  select,
+  option {
+    background-color: #11141a;
+    color: #f4f0e8;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-telemetry {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Silver-halide medium-format film grain overlay */
+.atlas-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200' viewBox='0 0 200 200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)' opacity='0.036'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.38);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@layer components {
+  /* Whisper-quiet translucent darkroom glass (used ONLY when floating over live canvases) */
+  .film-veil {
+    background: rgba(10, 11, 15, 0.72);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(244, 240, 232, 0.1);
+  }
+
+  /* Leica / Hasselblad 4-Corner Viewfinder Brackets (zero full outer box border!) */
+  .leica-brackets {
+    position: relative;
+  }
+
+  .leica-brackets::before,
+  .leica-brackets::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    z-index: 20;
+    width: 12px;
+    height: 12px;
+  }
+
+  .leica-brackets::before {
+    top: 0;
+    left: 0;
+    border-top: 1px solid rgba(244, 240, 232, 0.62);
+    border-left: 1px solid rgba(244, 240, 232, 0.62);
+  }
+
+  .leica-brackets::after {
+    right: 0;
+    bottom: 0;
+    border-right: 1px solid rgba(244, 240, 232, 0.62);
+    border-bottom: 1px solid rgba(244, 240, 232, 0.62);
+  }
+
+  .leica-brackets-inner::before,
+  .leica-brackets-inner::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    z-index: 20;
+    width: 12px;
+    height: 12px;
+  }
+
+  .leica-brackets-inner::before {
+    top: 0;
+    right: 0;
+    border-top: 1px solid rgba(244, 240, 232, 0.62);
+    border-right: 1px solid rgba(244, 240, 232, 0.62);
+  }
+
+  .leica-brackets-inner::after {
+    bottom: 0;
+    left: 0;
+    border-bottom: 1px solid rgba(244, 240, 232, 0.62);
+    border-left: 1px solid rgba(244, 240, 232, 0.62);
+  }
+
+  /* Precision darkroom hairline slider */
+  .atlas-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      rgba(244, 240, 232, 0.16),
+      rgba(230, 168, 92, 0.58),
+      rgba(244, 240, 232, 0.16)
+    );
+    outline: none;
+    cursor: pointer;
+  }
+
+  .atlas-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 9999px;
+    background: #08090c;
+    border: 1.5px solid #e6a85c;
+    box-shadow: 0 0 10px rgba(230, 168, 92, 0.45);
+    transition: transform 140ms var(--ease-out), border-color 140ms ease;
+  }
+
+  .atlas-slider::-webkit-slider-thumb:hover {
+    border-color: #f4f0e8;
+    transform: scale(1.18);
+  }
+
+  .atlas-slider::-moz-range-thumb {
+    width: 12px;
+    height: 12px;
+    border-radius: 9999px;
+    background: #08090c;
+    border: 1.5px solid #e6a85c;
+    box-shadow: 0 0 10px rgba(230, 168, 92, 0.45);
+  }
+
+  .atlas-slider:focus-visible {
+    outline: 2px solid #e6a85c;
+    outline-offset: 6px;
+  }
+
+  /* Dark museum studio exhibition floor for 3D True-Scale Chamber */
+  .studio-chamber {
+    background:
+      radial-gradient(65% 58% at 50% 42%, rgba(28, 30, 38, 0.48) 0%, rgba(8, 9, 12, 0.96) 76%),
+      #08090c;
+  }
+
+  /* Tactile press feedback — explicit properties only (zero transition: all) */
+  .btn-tactile {
+    transition:
+      transform var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) ease,
+      border-color var(--dur-fast) ease,
+      color var(--dur-fast) ease,
+      opacity var(--dur-fast) ease;
+  }
+
+  .btn-tactile:active {
+    transform: scale(0.97);
+  }
+
+  .eq-bar-active {
+    animation: eq-bar 920ms ease-in-out infinite;
+    transform-origin: center;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn-tactile:active {
+      transform: none;
+    }
+    .eq-bar-active {
+      animation: none;
+    }
+  }
+}

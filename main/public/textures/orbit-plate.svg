@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 380" width="380" height="380" fill="none" stroke="#1c3943">
+  <defs>
+    <pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+      <path d="M0 0V4" stroke-width="2.5"/>
+    </pattern>
+    <pattern id="rust" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(-28)">
+      <path d="M0 0V3" stroke="#94391e" stroke-width="3.5"/>
+    </pattern>
+    <path id="tick" d="M190 24v11m0 310v11M24 190h11m310 0h11"/>
+    <path id="star" d="M0-6Q0 0 4 0Q0 0 0 6Q0 0-4 0Q0 0 0-6Z" fill="#1c3943"/>
+  </defs>
+  <g stroke-width=".8">
+    <circle cx="190" cy="190" r="160"/>
+    <circle cx="190" cy="190" r="153" stroke-dasharray="1 4.006" stroke-width="5"/>
+    <circle cx="190" cy="190" r="142"/>
+    <use href="#tick"/><use href="#tick" transform="rotate(30 190 190)"/><use href="#tick" transform="rotate(60 190 190)"/>
+    <path d="M190 12v356M12 190h356" stroke-dasharray="7 4 1 4" opacity=".55"/>
+    <g transform="rotate(-32 190 190)">
+      <ellipse cx="190" cy="190" rx="210" ry="67"/>
+      <ellipse cx="190" cy="190" rx="200" ry="58" stroke-dasharray="2 4"/>
+    </g>
+    <use href="#star" x="79" y="129"/><use href="#star" x="156" y="94"/>
+    <use href="#star" x="233" y="274"/><use href="#star" x="304" y="233"/>
+    <path d="M100 85h1m18 60h1m8-35h1m153 108h1m-50 94h1m-10-83h1m49 28h1m16-181h1m-94 50h1m-72 177h1" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(106 245) rotate(22)">
+    <circle r="53" stroke-width="1.8" fill="#f1ebdc"/>
+    <ellipse rx="22" ry="53"/><ellipse rx="42" ry="53"/>
+    <path d="M0-63V63M-53 0H53M-50-18H50M-50 18H50M-42-33H42M-42 33H42M-28-45H28M-28 45H28"/>
+    <path d="M0-53a53 53 0 0 0 0 106C-30 35-30-35 0-53Z" fill="url(#shade)"/>
+  </g>
+  <g stroke="#94391e">
+    <circle cx="274" cy="135" r="30" fill="#f1ebdc" stroke-width="1.8"/>
+    <circle cx="274" cy="135" r="29" fill="url(#rust)"/>
+    <path d="M281 106c-28 3-39 44-12 58a30 30 0 0 1 12-58Z" fill="#94391e"/>
+    <path d="m153 214 92-60m-13 1 13-1-6 11" stroke-width="2"/>
+    <circle cx="193" cy="188" r="5" fill="#94391e"/>
+  </g>
+</svg>

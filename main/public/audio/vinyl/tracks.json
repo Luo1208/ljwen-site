@@ -1,0 +1,55 @@
+{
+  "version": 2,
+  "note": "本地 MP3 在点播时加载。trimDb 按整曲约 −21.5 LUFS 对齐，rideDb 是书桌试听的分段推子 [秒, 相对增益 dB]，点间平滑过渡。duration 为唱标时长。",
+  "tracks": [
+    {
+      "id": "things-you-said",
+      "side": "Side A",
+      "title": "Things You Said",
+      "duration": "3:44",
+      "channels": 1,
+      "trimDb": -0.4,
+      "rideDb": [[0, 1.5], [60, 1], [72, 0], [165, 0], [182, -1], [193, -2], [210, -2], [221, 1.5]],
+      "labelColor": "#184d49",
+      "labelAccent": "#f1d398",
+      "audioUrl": "/audio/vinyl/things-you-said.mp3"
+    },
+    {
+      "id": "daylight",
+      "side": "Side B",
+      "title": "Daylight",
+      "duration": "2:40",
+      "channels": 1,
+      "trimDb": -2.1,
+      "rideDb": [[0, 4], [21, 4], [26, 1], [32, 3], [46, 3], [53, 0.5], [73, 0], [82, -3], [105, -3], [113, 1.5], [126, 1.5], [133, 0], [148, 0], [159, 4]],
+      "labelColor": "#a4491a",
+      "labelAccent": "#ffe597",
+      "audioUrl": "/audio/vinyl/daylight.mp3"
+    },
+    {
+      "id": "call-of-silence",
+      "side": "Side C",
+      "title": "Call of Silence",
+      "duration": "3:13",
+      "channels": 1,
+      "trimDb": 11,
+      "rideDb": [[0, 0], [63, 0], [74, 3], [110, 3], [118, 0], [125, -1], [137, -1], [146, 0]],
+      "labelColor": "#263864",
+      "labelAccent": "#d0e1ed",
+      "audioUrl": "/audio/vinyl/call-of-silence.mp3"
+    },
+    {
+      "id": "hawkins-1984",
+      "side": "Side D",
+      "title": "Hawkins 1984",
+      "zhTitle": "霍金斯 1984",
+      "duration": "0:32",
+      "channels": 1,
+      "trimDb": -0.9,
+      "rideDb": [[0, 0], [5, -1.5], [11, -1.5], [16, 0]],
+      "labelColor": "#3b0a12",
+      "labelAccent": "#ff7564",
+      "audioUrl": "/audio/vinyl/hawkins-1984.mp3"
+    }
+  ]
+}

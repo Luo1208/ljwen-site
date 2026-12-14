@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08090C" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%2308090C'/%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='%23E6A85C' stroke-opacity='0.65' stroke-width='1'/%3E%3Cpath d='M12 2.5 L14 10 L21.5 12 L14 14 L12 21.5 L10 14 L2.5 12 L10 10 Z' fill='%23C93B22'/%3E%3C/svg%3E"
+    />
+    <meta
+      name="description"
+      content="星轨手记 · OrbitManual — 以深空天球星图观测册收录 18 款中外深空探测器与运载火箭，提供米制尺高同框对照与太阳系光速往返通信实验。"
+    />
+    <title>星轨手记 · OrbitManual — 深空航天器天球观测册</title>
+    <script>
+      // Only warm the two known cabinet destinations; other deep links stay lazy.
+      const params = new URLSearchParams(location.search);
+      const target = params.get('page') || location.hash.slice(1) ||
+        (params.has('target') ? 'signal' : [...params.keys()].every(k => k === 'from') ? 'atlas' : '');
+      const entry = document.querySelector('meta[name="orbit-chunks"]');
+      if (entry && (target === 'signal' || target === 'atlas')) {
+        for (const src of entry.dataset[target].split(',')) {
+          const link = document.createElement('link');
+          link.rel = 'modulepreload';
+          link.href = src;
+          document.head.appendChild(link);
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

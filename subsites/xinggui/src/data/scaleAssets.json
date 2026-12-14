@@ -1,0 +1,112 @@
+{
+  "saturn5": {
+    "file": "images/scale/saturn5.webp",
+    "w": 109,
+    "h": 540
+  },
+  "cz5": {
+    "file": "images/scale/cz5.webp",
+    "w": 114,
+    "h": 540
+  },
+  "tiangong": {
+    "file": "images/scale/tiangong.webp",
+    "w": 540,
+    "h": 442
+  },
+  "shenzhou": {
+    "file": "images/scale/shenzhou.webp",
+    "w": 540,
+    "h": 456
+  },
+  "change5": {
+    "file": "images/scale/change5.webp",
+    "w": 540,
+    "h": 506
+  },
+  "tianwen1": {
+    "file": "images/scale/tianwen1.webp",
+    "w": 540,
+    "h": 477
+  },
+  "queqiao2": {
+    "file": "images/scale/queqiao2.webp",
+    "w": 540,
+    "h": 423
+  },
+  "apollo-lm": {
+    "file": "images/scale/apollo-lm.webp",
+    "w": 439,
+    "h": 409
+  },
+  "voyager1": {
+    "file": "images/scale/voyager1.webp",
+    "w": 540,
+    "h": 307
+  },
+  "hubble": {
+    "file": "images/scale/hubble.webp",
+    "w": 540,
+    "h": 448
+  },
+  "jwst": {
+    "file": "images/scale/jwst.webp",
+    "w": 506,
+    "h": 313
+  },
+  "curiosity": {
+    "file": "images/scale/curiosity.webp",
+    "w": 540,
+    "h": 293
+  },
+  "perseverance": {
+    "file": "images/scale/perseverance.webp",
+    "w": 540,
+    "h": 334
+  },
+  "parker": {
+    "file": "images/scale/parker.webp",
+    "w": 540,
+    "h": 434
+  },
+  "newhorizons": {
+    "file": "images/scale/newhorizons.webp",
+    "w": 540,
+    "h": 344
+  },
+  "cassini": {
+    "file": "images/scale/cassini.webp",
+    "w": 492,
+    "h": 363
+  },
+  "rosetta": {
+    "file": "images/scale/rosetta.webp",
+    "w": 540,
+    "h": 109
+  },
+  "hayabusa2": {
+    "file": "images/scale/hayabusa2.webp",
+    "w": 540,
+    "h": 182
+  },
+  "ref-astronaut": {
+    "file": "images/scale/ref-astronaut.webp",
+    "w": 250,
+    "h": 540
+  },
+  "ref-bus": {
+    "file": "images/scale/ref-bus.webp",
+    "w": 540,
+    "h": 235
+  },
+  "ref-jet": {
+    "file": "images/scale/ref-jet.webp",
+    "w": 540,
+    "h": 179
+  },
+  "ref-tower": {
+    "file": "images/scale/ref-tower.webp",
+    "w": 139,
+    "h": 540
+  }
+}

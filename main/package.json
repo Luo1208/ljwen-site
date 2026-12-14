@@ -1,0 +1,31 @@
+{
+  "name": "ljwen-v2-study",
+  "private": true,
+  "version": "2.0.0",
+  "description": "空想阁 · LJWen（Cabinet of Reverie）V2 沉浸式 3D 雨夜书房与暖棉纸个人档案站",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4393 --strictPort"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "postprocessing": "6.39.6",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/cli": "4.5.1",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.5"
+  },
+  "allowScripts": {
+    "esbuild": true
+  }
+}
