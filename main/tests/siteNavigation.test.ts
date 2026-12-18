@@ -10,6 +10,7 @@ import {
   buildStudyReturnUrl,
   parseBootGpuState,
   parseCleanPathRoute,
+  parseReturnIntent,
   planBootHead,
   resolveNavigation,
 } from '../src/lib/siteNavigation.ts';
@@ -662,5 +663,168 @@ describe('siteNavigation: head boot planner (HI-FI probe handoff & threshold pre
     assert.equal(devScreen.bootGpu, 'hw');
     assert.equal(devScreen.bootMode, undefined);
     assert.equal(devScreen.entryChunks, 'study');
+  });
+});
+
+describe('siteNavigation: production /?return=cabinet intent & capability routing', () => {
+  it('parses ?return=cabinet only on root paths without explicit reading query', () => {
+    assert.deepEqual(parseReturnIntent('/', '?return=cabinet'), {
+      station: 'monitor',
+      app: 'cabinet',
+      lampOn: true,
+    });
+    assert.deepEqual(parseReturnIntent('/index.html', '?return=cabinet'), {
+      station: 'monitor',
+      app: 'cabinet',
+      lampOn: true,
+    });
+    assert.equal(parseReturnIntent('/', ''), null);
+    assert.equal(parseReturnIntent('/', '?return=about'), null);
+    assert.equal(parseReturnIntent('/', '?return=CABINET'), null);
+    assert.equal(parseReturnIntent('/', '?return='), null);
+    assert.equal(parseReturnIntent('/', '?reading=1&return=cabinet'), null);
+    assert.equal(parseReturnIntent('/', '?mode=reading&return=cabinet'), null);
+    assert.equal(parseReturnIntent('/about/', '?return=cabinet'), null);
+    assert.equal(parseReturnIntent('/cabinet/', '?return=cabinet'), null);
+  });
+
+  it('routes /?return=cabinet by capability: desktop hw -> HI-FI; mobile/sw/none -> LO-FI cabinet', () => {
+    const mustNotProbe = () => {
+      throw new Error('Mobile /?return=cabinet must not probe WebGL2');
+    };
+    for (const isDev of [false, true]) {
+      assert.deepEqual(
+        resolveNavigation({ pathname: '/', search: '?return=cabinet', viewportWidth: 390, isDev, gpu: mustNotProbe }),
+        { active: true, doc: 'cabinet', fallbackReason: 'mobile' },
+        `mobile isDev=${isDev}`,
+      );
+      assert.deepEqual(
+        resolveNavigation({ pathname: '/', search: '?return=cabinet', viewportWidth: 959, isDev, gpu: mustNotProbe }),
+        { active: true, doc: 'cabinet', fallbackReason: 'mobile' },
+        `959px isDev=${isDev}`,
+      );
+      assert.deepEqual(
+        resolveNavigation({ pathname: '/', search: '?return=cabinet', viewportWidth: 1440, isDev, gpu: 'hw' }),
+        { active: false, doc: 'home' },
+        `desktop hw isDev=${isDev}`,
+      );
+      assert.deepEqual(
+        resolveNavigation({ pathname: '/index.html', search: '?return=cabinet', viewportWidth: 960, isDev, gpu: 'hw' }),
+        { active: false, doc: 'home' },
+        `index.html 960 hw isDev=${isDev}`,
+      );
+      assert.deepEqual(
+        resolveNavigation({ pathname: '/', search: '?return=cabinet', viewportWidth: 1440, isDev, gpu: 'sw' }),
+        { active: true, doc: 'cabinet', fallbackReason: 'software-gpu' },
+        `desktop sw isDev=${isDev}`,
+      );
+      assert.deepEqual(
+        resolveNavigation({ pathname: '/', search: '?return=cabinet', viewportWidth: 1440, isDev, gpu: 'none' }),
+        { active: true, doc: 'cabinet', fallbackReason: 'no-webgl2' },
+        `desktop none isDev=${isDev}`,
+      );
+    }
+
+    // Priority 1 (explicit reading) & Priority 2 (non-root path) still win over return=cabinet
+    assert.deepEqual(
+      resolveNavigation({ pathname: '/', search: '?reading=1&return=cabinet', viewportWidth: 1440, isDev: false, gpu: mustNotProbe }),
+      { active: true, doc: 'home' },
+    );
+    assert.deepEqual(
+      resolveNavigation({ pathname: '/about/', search: '?return=cabinet', viewportWidth: 1440, isDev: false, gpu: mustNotProbe }),
+      { active: true, doc: 'about' },
+    );
+  });
+
+  it('plans boot head for /?return=cabinet: desktop hw skips #threshold-preview; mobile/sw/none load paper without lamplit', () => {
+    let hwProbes = 0;
+    const desktopHw = planBootHead({
+      pathname: '/',
+      search: '?return=cabinet',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu: () => {
+        hwProbes += 1;
+        return 'hw';
+      },
+    });
+    assert.equal(hwProbes, 1);
+    assert.deepEqual(desktopHw, {
+      route: { active: false, doc: 'home' },
+      bootGpu: 'hw',
+      entryChunks: 'study',
+    });
+
+    let mobileProbes = 0;
+    const mobilePlan = planBootHead({
+      pathname: '/',
+      search: '?return=cabinet',
+      viewportWidth: 390,
+      isDev: false,
+      isPortrait: true,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu: () => {
+        mobileProbes += 1;
+        return 'hw';
+      },
+    });
+    assert.equal(mobileProbes, 0);
+    assert.deepEqual(mobilePlan, {
+      route: { active: true, doc: 'cabinet', fallbackReason: 'mobile' },
+      bootMode: 'lofi',
+      bootTheme: 'dark',
+      entryChunks: 'paper',
+    });
+
+    const swPlan = planBootHead({
+      pathname: '/',
+      search: '?return=cabinet',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: null,
+      probeGpu: () => 'sw',
+    });
+    assert.deepEqual(swPlan, {
+      route: { active: true, doc: 'cabinet', fallbackReason: 'software-gpu' },
+      bootGpu: 'sw',
+      bootMode: 'lofi',
+      entryChunks: 'paper',
+    });
+
+    const nonePlan = planBootHead({
+      pathname: '/',
+      search: '?return=cabinet',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: null,
+      probeGpu: () => 'none',
+    });
+    assert.deepEqual(nonePlan, {
+      route: { active: true, doc: 'cabinet', fallbackReason: 'no-webgl2' },
+      bootGpu: 'none',
+      bootMode: 'lofi',
+      entryChunks: 'paper',
+    });
+
+    // Legacy DEV params must NOT skip threshold preview in production
+    const prodLegacy = planBootHead({
+      pathname: '/',
+      search: '?screen=1&monitor=on&ch=4',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: null,
+      probeGpu: () => 'hw',
+    });
+    assert.equal(prodLegacy.preloadImage?.id, 'threshold-preview');
   });
 });

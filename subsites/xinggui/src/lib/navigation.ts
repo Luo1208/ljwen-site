@@ -10,19 +10,27 @@
  * - Standalone:      `/xinggui/`                                                    -> `atlas` page
  * - Direct pages:    `/xinggui/?page=signal|catalog|scale|colophon|atlas`
  *
- * Return contract:
+ * Return contract (single source of truth in `shared/cabinetContract.ts`):
  * - Allowed `from` values: `"desk"` | `"paper"` (never accept arbitrary return URLs).
  * - Fixed fallbacks:
- *     - `from=desk`  -> `/?screen=1&monitor=on&ch=4`
- *     - `from=paper` or absent/invalid -> `/?reading=1&doc=cabinet`
- * - Same-tab arrival directly from same-origin main site where the immediately preceding
- *   history entry is still that main-site entry -> `window.history.back()`.
+ *     - `from=desk`  -> `/?return=cabinet`
+ *     - `from=paper` or absent/invalid -> `/cabinet/`
+ * - Same-tab arrival directly from same-origin main site (validated by `isMainSiteUrl` whitelist)
+ *   where the immediately preceding history entry is still that main-site entry -> `window.history.back()`.
  * - After navigating across multiple subsite pages (`pushState`), the previous history entry
  *   is another `/xinggui/` page, so clicking "返回藏录" cleanly follows the fixed fallback link
  *   to return to Cabinet in one click, while the browser's Back button steps through subsite pages.
  */
 
-export type EntrySource = "desk" | "paper" | null;
+import {
+  getCabinetFallbackUrl,
+  isMainSiteUrl as isSharedMainSiteUrl,
+  parseEntrySource,
+  type EntrySource as SharedEntrySource,
+} from "../../../../shared/cabinetContract.ts";
+
+export type EntrySource = SharedEntrySource | null;
+export { getCabinetFallbackUrl };
 export type PageId = "atlas" | "signal" | "catalog" | "scale" | "colophon";
 
 const VALID_PAGES = new Set<PageId>([
@@ -87,33 +95,18 @@ function getWindowNavigation(): NavigationLike | null {
 }
 
 export function isMainSiteUrl(urlStr: string | null | undefined): boolean {
-  if (!urlStr || typeof window === "undefined") return false;
-  try {
-    const parsed = new URL(urlStr, window.location.origin);
-    if (parsed.origin !== window.location.origin) return false;
-    return parsed.pathname === "/" || parsed.pathname === "/index.html";
-  } catch {
-    return false;
-  }
+  if (typeof window === "undefined") return false;
+  return isSharedMainSiteUrl(urlStr, window.location.origin);
 }
 
 export function readEntrySource(search?: string): EntrySource {
   if (typeof window === "undefined") return null;
   try {
     const params = new URLSearchParams(search ?? window.location.search);
-    const raw = params.get("from");
-    if (raw === "desk" || raw === "paper") return raw;
-    return null;
+    return parseEntrySource(params.get("from"));
   } catch {
     return null;
   }
-}
-
-export function getCabinetFallbackUrl(source: EntrySource): string {
-  if (source === "desk") {
-    return "/?screen=1&monitor=on&ch=4";
-  }
-  return "/?reading=1&doc=cabinet";
 }
 
 /**

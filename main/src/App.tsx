@@ -20,6 +20,7 @@ import {
   buildReaderUrl,
   buildStudyReturnUrl,
   parseReaderRoute,
+  parseReturnIntent,
   type ReaderDocKind,
   type ReaderRoute,
   type StudyReturnIntent,
@@ -116,13 +117,19 @@ export function App({ initialReader }: {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StudySceneEngine | null>(null);
   const whisperTimerRef = useRef<number | null>(null);
-  // Cross-document Back may recreate the entire study instead of resuming it.
+  // Cross-document Back or /?return=cabinet may recreate the entire study instead of resuming it.
   const pendingReturnRef = useRef<StudyReturnIntent | null>(
-    !readerRoute.active ? history.state?.studyReturn ?? null : null,
+    !readerRoute.active
+      ? (parseReturnIntent(window.location.pathname, window.location.search) ??
+          (history.state?.studyReturn as StudyReturnIntent | undefined) ??
+          null)
+      : null,
   );
 
   const [ready, setReady] = useState(false);
-  const [thresholdMounted, setThresholdMounted] = useState(!init.skipGate && !init.thresholdStill && !pendingReturnRef.current);
+  const [thresholdMounted, setThresholdMounted] = useState(
+    () => !init.skipGate && !init.thresholdStill && !pendingReturnRef.current,
+  );
   const firstSeat = useRef(thresholdMounted && !readerRoute.active);
   const [failed, setFailed] = useState(false);
   const [resumePending, setResumePending] = useState(
@@ -138,7 +145,9 @@ export function App({ initialReader }: {
   const [loadProgress, setLoadProgress] = useState(0);
 
   const [station, setStation] = useState<StationId>('overview');
-  const [activeCh, setActiveCh] = useState(init.initCh);
+  const [activeCh, setActiveCh] = useState(
+    () => (pendingReturnRef.current ? (APP_TO_CH[pendingReturnRef.current.app] ?? init.initCh) : init.initCh),
+  );
   const [lampOn, setLampOn] = useState(init.skipGate ? init.initLamp : true);
   const [glassesOn, setGlassesOn] = useState(false);
   const [monitorBrightness, setMonitorBrightness] = useState(1.0);
@@ -196,6 +205,21 @@ export function App({ initialReader }: {
     [],
   );
 
+  // Consume transient /?return=cabinet query cleanly (StrictMode-safe & idempotent).
+  useEffect(() => {
+    const queryIntent = parseReturnIntent(window.location.pathname, window.location.search);
+    if (!queryIntent) return;
+    if (readerRoute.active) {
+      window.history.replaceState(history.state, '', buildReaderUrl('cabinet'));
+    } else {
+      window.history.replaceState(
+        { ...history.state, studyReturn: queryIntent },
+        '',
+        buildStudyReturnUrl(),
+      );
+    }
+  }, [readerRoute.active]);
+
   // Sync browser Back / Forward with ?reading=1 URL state
   useEffect(() => {
     const previous = history.scrollRestoration;
@@ -204,9 +228,15 @@ export function App({ initialReader }: {
       const next = parseReaderRoute();
       setReaderRoute(next);
       if (!next.active) {
-        const stored = history.state?.studyReturn;
+        const stored =
+          (history.state?.studyReturn as StudyReturnIntent | undefined) ??
+          parseReturnIntent(window.location.pathname, window.location.search);
         if (!studyMounted) {
-          if (stored) pendingReturnRef.current = stored;
+          if (stored) {
+            pendingReturnRef.current = stored;
+            setThresholdMounted(false);
+            setActiveCh(APP_TO_CH[stored.app] ?? 0);
+          }
           setStudyMounted(true);
         } else if (engineRef.current) {
           if (stored && entered) applyReturnIntentToEngine(engineRef.current, stored);

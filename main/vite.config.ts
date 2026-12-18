@@ -251,6 +251,9 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 4393,
     strictPort: true,
+    fs: {
+      allow: [resolve(import.meta.dirname, '..')],
+    },
   },
   build: {
     target: 'es2022',

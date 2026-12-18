@@ -1,3 +1,9 @@
+import {
+  CABINET_PAPER_RETURN_URL,
+  CABINET_RETURN_PARAM,
+  CABINET_RETURN_VALUE,
+} from '../../../shared/cabinetContract.ts';
+
 export const STUDY_MIN_WIDTH = 960;
 
 export const SOFTWARE_RENDERER_RE =
@@ -125,10 +131,23 @@ export function parseCleanPathRoute(pathname: string): ReaderRoute | null {
   return { active: true, doc: 'not-found' };
 }
 
+function isExplicitReadingParams(params: URLSearchParams): boolean {
+  return params.get('reading') === '1' || params.get('mode') === 'reading';
+}
+
+export function parseReturnIntent(pathname: string, search: string): StudyReturnIntent | null {
+  const params = new URLSearchParams(search);
+  if (isExplicitReadingParams(params)) return null;
+  if (parseCleanPathRoute(pathname) !== null) return null;
+  if (params.get(CABINET_RETURN_PARAM) === CABINET_RETURN_VALUE) {
+    return { station: 'monitor', app: 'cabinet', lampOn: true };
+  }
+  return null;
+}
+
 export function resolveNavigation(input: ResolveNavigationInput): ReaderRoute {
   const params = new URLSearchParams(input.search);
-  const explicitReading = params.get('reading') === '1' || params.get('mode') === 'reading';
-  if (explicitReading) {
+  if (isExplicitReadingParams(params)) {
     const rawDoc = params.get('doc') || 'home';
     const doc = QUERY_READER_DOCS.includes(rawDoc as ReaderDocKind)
       ? (rawDoc as ReaderDocKind)
@@ -139,6 +158,20 @@ export function resolveNavigation(input: ResolveNavigationInput): ReaderRoute {
 
   const pathRoute = parseCleanPathRoute(input.pathname);
   if (pathRoute) return pathRoute;
+
+  if (params.get(CABINET_RETURN_PARAM) === CABINET_RETURN_VALUE) {
+    if (input.viewportWidth < STUDY_MIN_WIDTH) {
+      return { active: true, doc: 'cabinet', fallbackReason: 'mobile' };
+    }
+    const gpuState = typeof input.gpu === 'function' ? input.gpu() : input.gpu;
+    if (gpuState === 'none') {
+      return { active: true, doc: 'cabinet', fallbackReason: 'no-webgl2' };
+    }
+    if (gpuState === 'sw') {
+      return { active: true, doc: 'cabinet', fallbackReason: 'software-gpu' };
+    }
+    return { active: false, doc: 'home' };
+  }
 
   const explicitStudy =
     params.get('mode') === 'study' ||
@@ -192,7 +225,7 @@ export function planBootHead(input: PlanBootHeadInput): BootHeadPlan {
     if (route.doc === 'home') {
       plan.preloadImage = { href: '/textures/reading-lamplit.webp?v=walnut' };
     }
-  } else if (!input.hasStudyReturnState) {
+  } else if (!input.hasStudyReturnState && parseReturnIntent(input.pathname, input.search) === null) {
     plan.preloadImage = {
       href: input.isPortrait
         ? '/textures/entry_threshold_portrait.webp'
@@ -217,7 +250,7 @@ export function buildReaderUrl(doc: ReaderDocKind = 'home', slug?: string): stri
     case 'post':
       return slug ? `/posts/${encodeURIComponent(slug)}/` : '/posts/';
     case 'cabinet':
-      return '/cabinet/';
+      return CABINET_PAPER_RETURN_URL;
     case 'online':
       return '/online/';
     case 'home':

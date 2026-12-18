@@ -29,6 +29,11 @@ export default defineConfig({
       "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
+  server: {
+    fs: {
+      allow: [path.resolve(import.meta.dirname, "../..")],
+    },
+  },
   build: {
     target: "es2022",
     sourcemap: false,

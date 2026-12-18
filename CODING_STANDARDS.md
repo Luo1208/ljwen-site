@@ -12,6 +12,7 @@
 | `main/public/audio/vinyl/*.mp3` | 本地黑胶音频文件（随本机工作区迁移与部署，不推公开仓） | 否（`.gitignore` 拦截） |
 | `main/public/xinggui/` | 子站构建同步副本，**严禁手工编辑** | 否（由 `build-all.ps1` 自动镜像） |
 | `main/blender/*.py` | 3D 场景建模与 Cycles 烘焙可复现脚本 | 是（中间 `.glb`/`.npy` 除外） |
+| `shared/` | 仓库根级零依赖共享契约（如 `shared/cabinetContract.ts`，主站、藏录子站与 Node 单元测试同源导入） | 是 |
 | `subsites/<slug>/` | 独立专题子站可扩展槽位（当前：`subsites/xinggui/`） | 是（`node_modules/`、`dist/` 除外） |
 | `scripts/` | 顶层工程自动化：守卫门禁、全量构建、本地开发、安全部署 | 是 |
 | `.env.deploy` | 本地私有 SSH 部署配置（参考 `.env.deploy.example`） | 否（`.gitignore` 拦截） |
@@ -41,7 +42,7 @@
 ### 2.3 新增一个「藏录独立子站（Subsite）」
 
 1. 在 `subsites/<new-slug>/` 创建独立前端工程，配置构建 `base: "/<new-slug>/"`（零服务端重写依赖）。
-2. 遵循「返回藏录」双向契约：解析 `?from=desk|paper`，优先 `history.back()` 无重载直返，跨多页后回落 `/?screen=1&monitor=on&ch=4` 或 `/?reading=1&doc=cabinet`（严禁接受任意外部回跳 URL）。
+2. 遵循「返回藏录」双向契约（直接导入根级零依赖模块 `shared/cabinetContract.ts`，并在子站 `vite.config.ts` 中放行 `server.fs.allow` 指向仓库根目录）：通过 `parseEntrySource()` 仅解析白名单来源 `?from=desk|paper`；通过主站路由白名单 `isMainSiteUrl()` 校验来源页（仅认主站根路径及主站洁净阅读路径，天然排除各藏录子站与跨源 URL），单页停留时优先 `history.back()` 无重载直返并保留滚动与焦点；跨多页浏览后统一经 `getCabinetFallbackUrl()` 回落：书房来源（`from=desk`）回跳 `/?return=cabinet`（桌面硬件 WebGL2 跳过跨界入室直达显示器「藏录」并清理地址栏为 `/`；移动端或软渲染器 0 字节 3D 落入并规范为 `/cabinet/`），纸本或缺省/非法来源回跳 `/cabinet/`（严禁接受任意外部回跳 URL，严禁在生产复用开发试演参数）。
 3. 在主站 `main/src/data/readerContent.ts` 与 `main/src/components/Cabinet.tsx` 登记问题卡片与入口链接，并在 `main/vite.config.ts` 中加入存在性探针与开发代理。
 4. `scripts/build-all.ps1` 会**自动扫描 `subsites/*/package.json`** 并将其 `dist/` 干净镜像到 `main/public/<new-slug>/`，无需硬编码子站清单。
 

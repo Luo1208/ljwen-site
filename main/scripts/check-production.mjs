@@ -375,6 +375,337 @@ try {
   }
   console.log('6. Cold LO-FI clean route -> lazy single WebGL2 probe on 进书房 OK');
 
+  // 7. Cross-site return (1): HI-FI desk -> Monitor Cabinet -> /xinggui/ multi-page -> 「返回藏录」
+  //    Direct monitor cabinet return, zero threshold flash/preload, clean "/", reload persists, Back returns to /xinggui/
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    await installWebGL2Tracker(page);
+    await page.addInitScript(() => {
+      window.__thresholdFlashSeen = false;
+      const checkNode = (node) => {
+        if (!(node instanceof Element)) return;
+        if (
+          node.matches('.threshold-entry, .threshold-still-img') ||
+          node.querySelector('.threshold-entry, .threshold-still-img')
+        ) {
+          window.__thresholdFlashSeen = true;
+        }
+      };
+      const obs = new MutationObserver((records) => {
+        for (const rec of records) {
+          for (const node of rec.addedNodes) checkNode(node);
+        }
+      });
+      obs.observe(document, { childList: true, subtree: true });
+    });
+    const errors = [];
+    const thresholdRequests = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('request', (r) => {
+      const p = new URL(r.url()).pathname;
+      if (p.includes('entry_threshold_')) thresholdRequests.push(p);
+    });
+
+    await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.threshold-prompt.is-ready').waitFor({ timeout: 25000 });
+    assert.equal(
+      await page.evaluate(() => window.__thresholdFlashSeen),
+      true,
+      'Sanity check: MutationObserver must detect ThresholdEntry on cold /',
+    );
+    await page.locator('.threshold-pill[aria-pressed="true"]').click();
+    await page.locator('.threshold-prompt.is-ready').click();
+    await page.waitForFunction(() => window.demo?.engine?.entryComplete === true, null, { timeout: 15000 });
+
+    // Open Monitor Cabinet channel (ch=4) and follow link to /xinggui/
+    await page.locator('.corner-nav button', { hasText: '藏录' }).click();
+    const deskSignal = page.locator('.writing-desk:not([inert]) #desk-signal');
+    await deskSignal.waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal(await deskSignal.getAttribute('href'), '/xinggui/?target=mars-avg&from=desk#signal');
+
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/xinggui/' && u.searchParams.get('from') === 'desk'),
+      deskSignal.click(),
+    ]);
+    const returnLink = page.locator('[data-testid="return-cabinet-link"]');
+    await returnLink.waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal(await returnLink.getAttribute('href'), '/?return=cabinet');
+
+    // Navigate to a second subsite page so single-step history.back() no longer targets main site
+    await page.locator('[data-testid="nav-catalog"]').click();
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('page') === 'catalog');
+
+    // Return to Cabinet via /?return=cabinet -> straight to Monitor Cabinet, zero threshold cover/mount, clean "/"
+    thresholdRequests.length = 0;
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/'),
+      returnLink.click(),
+    ]);
+    await page.locator('.writing-desk:not([inert]) #desk-signal').waitFor({ state: 'visible', timeout: 25000 });
+
+    const afterReturn = await page.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      studyReturn: history.state?.studyReturn,
+      activeChannel: document.querySelector('.writing-desk nav button[aria-current="page"]')?.textContent?.trim(),
+      hasThresholdPreview: Boolean(document.getElementById('threshold-preview')),
+      thresholdCount: document.querySelectorAll('.threshold-entry, .threshold-still-img').length,
+      thresholdFlashSeen: window.__thresholdFlashSeen,
+      bootGpu: document.documentElement.dataset.bootGpu,
+    }));
+    assert.equal(afterReturn.pathname, '/', 'Address bar pathname must clean to /');
+    assert.equal(afterReturn.search, '', 'Address bar search must clean ?return=cabinet');
+    assert.deepEqual(afterReturn.studyReturn, { station: 'monitor', app: 'cabinet', lampOn: true });
+    assert.equal(afterReturn.activeChannel, '藏录', 'Monitor must open on Cabinet channel');
+    assert.equal(afterReturn.hasThresholdPreview, false, 'Return load must skip #threshold-preview preload');
+    assert.equal(afterReturn.thresholdCount, 0, 'Return load must not render threshold DOM');
+    assert.equal(afterReturn.thresholdFlashSeen, false, 'Return load must never flash threshold still/entry');
+    assert.equal(afterReturn.bootGpu, 'hw');
+    assert.deepEqual(thresholdRequests, [], `Return load must not request threshold still: ${thresholdRequests}`);
+
+    // F5 reload must stay on Monitor Cabinet without threshold replay
+    thresholdRequests.length = 0;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('.writing-desk:not([inert]) #desk-signal').waitFor({ state: 'visible', timeout: 25000 });
+    const afterReload = await page.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      studyReturn: history.state?.studyReturn,
+      activeChannel: document.querySelector('.writing-desk nav button[aria-current="page"]')?.textContent?.trim(),
+      hasThresholdPreview: Boolean(document.getElementById('threshold-preview')),
+      thresholdFlashSeen: window.__thresholdFlashSeen,
+    }));
+    assert.equal(afterReload.pathname, '/');
+    assert.equal(afterReload.search, '');
+    assert.deepEqual(afterReload.studyReturn, { station: 'monitor', app: 'cabinet', lampOn: true });
+    assert.equal(afterReload.activeChannel, '藏录');
+    assert.equal(afterReload.hasThresholdPreview, false);
+    assert.equal(afterReload.thresholdFlashSeen, false);
+    assert.deepEqual(thresholdRequests, [], `Reload after return must not request threshold still: ${thresholdRequests}`);
+
+    // Browser Back must return cleanly to the last /xinggui/ page
+    await page.goBack({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid="return-cabinet-link"]').waitFor({ state: 'visible', timeout: 15000 });
+    const backUrl = new URL(page.url());
+    assert.equal(backUrl.pathname, '/xinggui/');
+    assert.equal(backUrl.searchParams.get('page'), 'catalog');
+    assert.deepEqual(errors, [], `HI-FI cross-site return errors: ${errors}`);
+    await ctx.close();
+  }
+  console.log('7. Cross-site HI-FI desk -> /xinggui/ multi-page -> 「返回藏录」 (clean /, zero threshold, reload & Back) OK');
+
+  // 8. Cross-site return (2): /cabinet/ -> /xinggui/ single page -> 「返回藏录」 uses single-step history.back(), 0 bytes 3D
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    await installWebGL2Tracker(page);
+    const errors = [];
+    const heavy3d = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('request', (r) => {
+      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) heavy3d.push(r.url());
+    });
+
+    await page.goto(`${base}/cabinet/`, { waitUntil: 'networkidle' });
+    await page.locator('#paper-signal').waitFor({ state: 'visible' });
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/xinggui/' && u.searchParams.get('from') === 'paper'),
+      page.locator('#paper-signal').click(),
+    ]);
+    const returnLink = page.locator('[data-testid="return-cabinet-link"]');
+    await returnLink.waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal(await returnLink.getAttribute('href'), '/cabinet/');
+    const historyLenOnSubsite = await page.evaluate(() => history.length);
+
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/cabinet/'),
+      returnLink.click(),
+    ]);
+    await page.locator('.real-reader-root .rr-main h1').waitFor();
+    const afterBack = await page.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      h1: document.querySelector('.real-reader-root .rr-main h1')?.textContent?.trim(),
+      historyLen: history.length,
+      readerIndex: history.state?.readerIndex,
+      activeElementId: document.activeElement?.id,
+      webgl2Events: window.__webgl2Events,
+    }));
+    assert.equal(afterBack.pathname, '/cabinet/');
+    assert.equal(afterBack.search, '');
+    assert.equal(afterBack.h1, '藏录');
+    assert.equal(afterBack.historyLen, historyLenOnSubsite, 'Single-page return must use history.back() without pushing');
+    assert.equal(afterBack.readerIndex?.id, 'paper-signal', 'Single-step history.back() must preserve readerIndex state');
+    assert.equal(afterBack.activeElementId, 'paper-signal', 'Single-step history.back() must restore focus to #paper-signal');
+    assert.deepEqual(afterBack.webgl2Events, [], 'LO-FI /cabinet/ return must create 0 WebGL2 contexts');
+    assert.deepEqual(heavy3d, [], `LO-FI single-page return must download 0 3D assets: ${heavy3d}`);
+    assert.deepEqual(errors, [], `LO-FI single-page return errors: ${errors}`);
+    await ctx.close();
+  }
+  console.log('8. Cross-site /cabinet/ -> /xinggui/ single-page -> 「返回藏录」 single-step history.back() + 0 bytes 3D OK');
+
+  // 9. Cross-site return (3): /cabinet/ -> /xinggui/ multi-page -> 「返回藏录」 direct to /cabinet/, 0 bytes 3D
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    await installWebGL2Tracker(page);
+    const errors = [];
+    const heavy3d = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('request', (r) => {
+      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) heavy3d.push(r.url());
+    });
+
+    await page.goto(`${base}/cabinet/`, { waitUntil: 'networkidle' });
+    await page.locator('#paper-signal').waitFor({ state: 'visible' });
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/xinggui/' && u.searchParams.get('from') === 'paper'),
+      page.locator('#paper-signal').click(),
+    ]);
+    const returnLink = page.locator('[data-testid="return-cabinet-link"]');
+    await returnLink.waitFor({ state: 'visible', timeout: 15000 });
+    await page.locator('[data-testid="nav-catalog"]').click();
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('page') === 'catalog');
+    assert.equal(await returnLink.getAttribute('href'), '/cabinet/');
+
+    await Promise.all([
+      page.waitForURL((u) => u.pathname === '/cabinet/' && u.search === ''),
+      returnLink.click(),
+    ]);
+    await page.locator('.real-reader-root .rr-main h1').waitFor();
+    const afterDirect = await page.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      h1: document.querySelector('.real-reader-root .rr-main h1')?.textContent?.trim(),
+      webgl2Events: window.__webgl2Events,
+    }));
+    assert.equal(afterDirect.pathname, '/cabinet/');
+    assert.equal(afterDirect.search, '');
+    assert.equal(afterDirect.h1, '藏录');
+    assert.deepEqual(afterDirect.webgl2Events, [], 'LO-FI multi-page return must create 0 WebGL2 contexts');
+    assert.deepEqual(heavy3d, [], `LO-FI multi-page return must download 0 3D assets: ${heavy3d}`);
+    assert.deepEqual(errors, [], `LO-FI multi-page return errors: ${errors}`);
+    await ctx.close();
+  }
+  console.log('9. Cross-site /cabinet/ -> /xinggui/ multi-page -> 「返回藏录」 direct /cabinet/ + 0 bytes 3D OK');
+
+  // 10. Cross-site return (4): Mobile 390x844 AND Desktop SwiftShader opening /?return=cabinet -> LO-FI /cabinet/, 0 bytes 3D
+  {
+    // 10a. Mobile 390x844
+    const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    const mobilePage = await mobileCtx.newPage();
+    await installWebGL2Tracker(mobilePage);
+    const mobileErrors = [];
+    const mobileHeavy3d = [];
+    mobilePage.on('pageerror', (e) => mobileErrors.push(e.message));
+    mobilePage.on('console', (m) => { if (m.type() === 'error') mobileErrors.push(m.text()); });
+    mobilePage.on('request', (r) => {
+      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) mobileHeavy3d.push(r.url());
+    });
+    await mobilePage.goto(`${base}/?return=cabinet`, { waitUntil: 'networkidle' });
+    await mobilePage.locator('.real-reader-root .rr-main h1').waitFor();
+    await mobilePage.waitForFunction(() => location.pathname === '/cabinet/' && location.search === '');
+    const mobileState = await mobilePage.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      h1: document.querySelector('.real-reader-root .rr-main h1')?.textContent?.trim(),
+      bootMode: document.documentElement.dataset.bootMode,
+      bootGpu: document.documentElement.dataset.bootGpu,
+      hasLamplitPreload: Boolean(document.querySelector('link[rel="preload"][href*="reading-lamplit"]')),
+      webgl2Events: window.__webgl2Events,
+    }));
+    assert.equal(mobileState.pathname, '/cabinet/');
+    assert.equal(mobileState.search, '');
+    assert.equal(mobileState.h1, '藏录');
+    assert.equal(mobileState.bootMode, 'lofi');
+    assert.equal(mobileState.bootGpu, undefined, 'Mobile /?return=cabinet must leave data-boot-gpu unset');
+    assert.equal(mobileState.hasLamplitPreload, false, 'LO-FI cabinet must not preload home lamplit image');
+    assert.deepEqual(mobileState.webgl2Events, [], 'Mobile /?return=cabinet must create 0 WebGL2 contexts');
+    assert.deepEqual(mobileHeavy3d, [], `Mobile /?return=cabinet must download 0 3D assets: ${mobileHeavy3d}`);
+    assert.deepEqual(mobileErrors, [], `Mobile /?return=cabinet errors: ${mobileErrors}`);
+    await mobileCtx.close();
+
+    // 10b. Desktop SwiftShader 1440x900
+    const swCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const swPage = await swCtx.newPage();
+    await installWebGL2Tracker(swPage, { forceSwiftShader: true });
+    const swErrors = [];
+    const swHeavy3d = [];
+    swPage.on('pageerror', (e) => swErrors.push(e.message));
+    swPage.on('console', (m) => { if (m.type() === 'error') swErrors.push(m.text()); });
+    swPage.on('request', (r) => {
+      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) swHeavy3d.push(r.url());
+    });
+    await swPage.goto(`${base}/?return=cabinet`, { waitUntil: 'networkidle' });
+    await swPage.locator('.real-reader-root .rr-main h1').waitFor();
+    await swPage.waitForFunction(() => location.pathname === '/cabinet/' && location.search === '');
+    const swState = await swPage.evaluate(() => ({
+      pathname: location.pathname,
+      search: location.search,
+      h1: document.querySelector('.real-reader-root .rr-main h1')?.textContent?.trim(),
+      bootMode: document.documentElement.dataset.bootMode,
+      bootGpu: document.documentElement.dataset.bootGpu,
+      hasLamplitPreload: Boolean(document.querySelector('link[rel="preload"][href*="reading-lamplit"]')),
+      webgl2Events: window.__webgl2Events,
+    }));
+    assert.equal(swState.pathname, '/cabinet/');
+    assert.equal(swState.search, '');
+    assert.equal(swState.h1, '藏录');
+    assert.equal(swState.bootMode, 'lofi');
+    assert.equal(swState.bootGpu, 'sw');
+    assert.equal(swState.hasLamplitPreload, false);
+    assert.equal(
+      swState.webgl2Events.filter((e) => e.created).length,
+      1,
+      `SwiftShader /?return=cabinet must create exactly 1 WebGL2 probe context, got ${JSON.stringify(swState.webgl2Events)}`,
+    );
+    assert.deepEqual(swHeavy3d, [], `SwiftShader /?return=cabinet must download 0 3D assets: ${swHeavy3d}`);
+    assert.deepEqual(swErrors, [], `SwiftShader /?return=cabinet errors: ${swErrors}`);
+    await swCtx.close();
+  }
+  console.log('10. Mobile 390x844 & Desktop SwiftShader /?return=cabinet -> LO-FI /cabinet/ + 0 bytes 3D OK');
+
+  // 11. Prod DEV-param block: legacy /?screen=1&monitor=on&ch=4 must NOT bypass threshold or enable dev params
+  {
+    const deskCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+    const deskPage = await deskCtx.newPage();
+    const deskErrors = [];
+    deskPage.on('pageerror', (e) => deskErrors.push(e.message));
+    deskPage.on('console', (m) => { if (m.type() === 'error') deskErrors.push(m.text()); });
+    await deskPage.goto(`${base}/?screen=1&monitor=on&ch=4`, { waitUntil: 'domcontentloaded' });
+    await deskPage.locator('.threshold-prompt.is-ready').waitFor({ timeout: 25000 });
+    const prodGuard = await deskPage.evaluate(() => ({
+      hasThresholdPreview: Boolean(document.getElementById('threshold-preview')),
+      thresholdEntryCount: document.querySelectorAll('.threshold-entry').length,
+      activeDeskCount: document.querySelectorAll('.writing-desk:not([inert])').length,
+      proofCount: document.querySelectorAll('#proof, #unfold').length,
+    }));
+    assert.equal(prodGuard.hasThresholdPreview, true, 'Legacy DEV params in prod must still preload threshold preview');
+    assert.equal(prodGuard.thresholdEntryCount, 1, 'Legacy DEV params in prod must NOT skip ThresholdEntry');
+    assert.equal(prodGuard.activeDeskCount, 0, 'Legacy DEV params in prod must NOT unlock monitor desk');
+    assert.equal(prodGuard.proofCount, 0, 'Production must not render #proof or #unfold');
+    assert.deepEqual(deskErrors, [], `Prod DEV-param block desktop errors: ${deskErrors}`);
+    await deskCtx.close();
+
+    const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+    const mobilePage = await mobileCtx.newPage();
+    await installWebGL2Tracker(mobilePage);
+    const mobileHeavy3d = [];
+    mobilePage.on('request', (r) => {
+      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) mobileHeavy3d.push(r.url());
+    });
+    await mobilePage.goto(`${base}/?screen=1&monitor=on&ch=4`, { waitUntil: 'networkidle' });
+    await mobilePage.locator('.real-reader-root').waitFor();
+    assert.deepEqual(mobileHeavy3d, [], `Mobile prod DEV-param block must download 0 3D: ${mobileHeavy3d}`);
+    assert.deepEqual(await mobilePage.evaluate(() => window.__webgl2Events), [], 'Mobile prod DEV-param block must create 0 WebGL2 contexts');
+    await mobileCtx.close();
+  }
+  console.log('11. Production DEV-param block (/?screen=1&monitor=on&ch=4 ignored on desktop & mobile) OK');
+
   console.log('ALL PRODUCTION READINESS CHECKS PASSED');
 } finally {
   await browser.close();
