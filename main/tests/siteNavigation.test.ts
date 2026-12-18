@@ -8,7 +8,9 @@ import {
   buildReaderUrl,
   buildStaticRouteStubs,
   buildStudyReturnUrl,
+  parseBootGpuState,
   parseCleanPathRoute,
+  planBootHead,
   resolveNavigation,
 } from '../src/lib/siteNavigation.ts';
 
@@ -389,5 +391,276 @@ describe('siteNavigation: static route stub builder & shared theme storage key',
       { path: 'posts/sample-essay', title: '手记样本 · 空想阁', description: '摘要内容' },
       { path: 'work/sample-work', title: '造物样本 · 空想阁', description: '简介内容' },
     ]);
+  });
+});
+
+describe('siteNavigation: data-boot-gpu attribute parser', () => {
+  it('accepts hw, sw, and none and rejects missing or malformed values', () => {
+    assert.equal(parseBootGpuState('hw'), 'hw');
+    assert.equal(parseBootGpuState('sw'), 'sw');
+    assert.equal(parseBootGpuState('none'), 'none');
+    assert.equal(parseBootGpuState(undefined), null);
+    assert.equal(parseBootGpuState(null), null);
+    assert.equal(parseBootGpuState(''), null);
+    assert.equal(parseBootGpuState('HW'), null);
+    assert.equal(parseBootGpuState('software'), null);
+  });
+});
+
+describe('siteNavigation: head boot planner (LO-FI short-circuit & preloads)', () => {
+  it('plans mobile root as LO-FI home with 0 GPU probes, dark-theme anti-FOUC, paper chunks & lamplit preload', () => {
+    let probes = 0;
+    const plan = planBootHead({
+      pathname: '/',
+      search: '',
+      viewportWidth: 390,
+      isDev: false,
+      isPortrait: true,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu: () => {
+        probes += 1;
+        return 'hw';
+      },
+    });
+    assert.equal(probes, 0);
+    assert.deepEqual(plan, {
+      route: { active: true, doc: 'home', fallbackReason: 'mobile' },
+      bootMode: 'lofi',
+      bootTheme: 'dark',
+      preloadImage: { href: '/textures/reading-lamplit.webp?v=walnut' },
+      entryChunks: 'paper',
+    });
+  });
+
+  it('plans clean, unknown, and malformed non-root paths as LO-FI with 0 GPU probes and no home image preload', () => {
+    let probes = 0;
+    const probeGpu = () => {
+      probes += 1;
+      return 'hw' as const;
+    };
+    for (const pathname of ['/about/', '/posts/', '/posts/domain-and-caddy-self-hosting/', '/cabinet/', '/posts/%E0%A4%A/', '/unknown/']) {
+      const plan = planBootHead({
+        pathname,
+        search: '',
+        viewportWidth: 1440,
+        isDev: false,
+        isPortrait: false,
+        hasStudyReturnState: false,
+        storedTheme: 'light',
+        probeGpu,
+      });
+      assert.equal(plan.bootMode, 'lofi', pathname);
+      assert.equal(plan.bootTheme, undefined, pathname);
+      assert.equal(plan.bootGpu, undefined, pathname);
+      assert.equal(plan.preloadImage, undefined, pathname);
+      assert.equal(plan.entryChunks, 'paper', pathname);
+    }
+    assert.equal(probes, 0);
+  });
+
+  it('preloads lamplit image for explicit reading home queries only and skips GPU probe', () => {
+    let probes = 0;
+    const probeGpu = () => {
+      probes += 1;
+      return 'hw' as const;
+    };
+    const homePlan = planBootHead({
+      pathname: '/',
+      search: '?reading=1&doc=home',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: null,
+      probeGpu,
+    });
+    assert.deepEqual(homePlan.preloadImage, { href: '/textures/reading-lamplit.webp?v=walnut' });
+    assert.equal(homePlan.bootGpu, undefined);
+    assert.equal(homePlan.entryChunks, 'paper');
+
+    const aboutPlan = planBootHead({
+      pathname: '/',
+      search: '?reading=1&doc=about',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu,
+    });
+    assert.equal(aboutPlan.preloadImage, undefined);
+    assert.equal(aboutPlan.bootTheme, 'dark');
+    assert.equal(aboutPlan.bootGpu, undefined);
+    assert.equal(probes, 0);
+  });
+});
+
+describe('siteNavigation: head boot planner (HI-FI probe handoff & threshold preview)', () => {
+  it('probes GPU once on desktop hardware root, preloads landscape/portrait threshold preview, and ignores stored dark theme', () => {
+    let probes = 0;
+    const landscape = planBootHead({
+      pathname: '/',
+      search: '',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu: () => {
+        probes += 1;
+        return 'hw';
+      },
+    });
+    assert.equal(probes, 1);
+    assert.deepEqual(landscape, {
+      route: { active: false, doc: 'home' },
+      bootGpu: 'hw',
+      preloadImage: {
+        href: '/textures/entry_threshold_still.webp?v=walnut',
+        priority: 'high',
+        id: 'threshold-preview',
+      },
+      entryChunks: 'study',
+    });
+
+    const portrait = planBootHead({
+      pathname: '/',
+      search: '',
+      viewportWidth: 1000,
+      isDev: false,
+      isPortrait: true,
+      hasStudyReturnState: false,
+      storedTheme: null,
+      probeGpu: () => 'hw',
+    });
+    assert.deepEqual(portrait.preloadImage, {
+      href: '/textures/entry_threshold_portrait.webp',
+      priority: 'high',
+      id: 'threshold-preview',
+    });
+  });
+
+  it('skips threshold preview when history.state already carries studyReturn while keeping study chunks', () => {
+    const plan = planBootHead({
+      pathname: '/',
+      search: '',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: true,
+      storedTheme: null,
+      probeGpu: () => 'hw',
+    });
+    assert.deepEqual(plan, {
+      route: { active: false, doc: 'home' },
+      bootGpu: 'hw',
+      entryChunks: 'study',
+    });
+  });
+
+  it('records bootGpu=sw/none and falls back to LO-FI home with dark-theme anti-FOUC on software or missing WebGL2', () => {
+    let swProbes = 0;
+    const swPlan = planBootHead({
+      pathname: '/',
+      search: '',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu: () => {
+        swProbes += 1;
+        return 'sw';
+      },
+    });
+    assert.equal(swProbes, 1);
+    assert.deepEqual(swPlan, {
+      route: { active: true, doc: 'home', fallbackReason: 'software-gpu' },
+      bootGpu: 'sw',
+      bootMode: 'lofi',
+      bootTheme: 'dark',
+      preloadImage: { href: '/textures/reading-lamplit.webp?v=walnut' },
+      entryChunks: 'paper',
+    });
+
+    const nonePlan = planBootHead({
+      pathname: '/',
+      search: '?mode=study',
+      viewportWidth: 1440,
+      isDev: false,
+      isPortrait: false,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu: () => 'none',
+    });
+    assert.deepEqual(nonePlan, {
+      route: { active: true, doc: 'home', fallbackReason: 'no-webgl2' },
+      bootGpu: 'none',
+      bootMode: 'lofi',
+      bootTheme: 'dark',
+      preloadImage: { href: '/textures/reading-lamplit.webp?v=walnut' },
+      entryChunks: 'paper',
+    });
+  });
+
+  it('allows explicit study (?mode=study or DEV ?screen=1) on mobile/sw while PROD ignores DEV params with 0 probes on mobile', () => {
+    const swStudy = planBootHead({
+      pathname: '/',
+      search: '?mode=study',
+      viewportWidth: 390,
+      isDev: false,
+      isPortrait: true,
+      hasStudyReturnState: false,
+      storedTheme: 'dark',
+      probeGpu: () => 'sw',
+    });
+    assert.deepEqual(swStudy, {
+      route: { active: false, doc: 'home' },
+      bootGpu: 'sw',
+      preloadImage: {
+        href: '/textures/entry_threshold_portrait.webp',
+        priority: 'high',
+        id: 'threshold-preview',
+      },
+      entryChunks: 'study',
+    });
+
+    let prodProbes = 0;
+    const prodScreen = planBootHead({
+      pathname: '/',
+      search: '?screen=1',
+      viewportWidth: 390,
+      isDev: false,
+      isPortrait: true,
+      hasStudyReturnState: false,
+      storedTheme: null,
+      probeGpu: () => {
+        prodProbes += 1;
+        return 'hw';
+      },
+    });
+    assert.equal(prodProbes, 0);
+    assert.equal(prodScreen.bootGpu, undefined);
+    assert.equal(prodScreen.bootMode, 'lofi');
+
+    let devProbes = 0;
+    const devScreen = planBootHead({
+      pathname: '/',
+      search: '?screen=1',
+      viewportWidth: 390,
+      isDev: true,
+      isPortrait: true,
+      hasStudyReturnState: false,
+      storedTheme: null,
+      probeGpu: () => {
+        devProbes += 1;
+        return 'hw';
+      },
+    });
+    assert.equal(devProbes, 1);
+    assert.equal(devScreen.bootGpu, 'hw');
+    assert.equal(devScreen.bootMode, undefined);
+    assert.equal(devScreen.entryChunks, 'study');
   });
 });

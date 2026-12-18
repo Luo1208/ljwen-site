@@ -1,6 +1,7 @@
 import {
   SOFTWARE_RENDERER_RE,
   STUDY_MIN_WIDTH,
+  parseBootGpuState,
   type BootGpuState,
   type StudyFallbackReason,
 } from './siteNavigation.ts';
@@ -13,40 +14,46 @@ export interface StudyCapability {
   reason?: StudyFallbackReason;
 }
 
-let cachedWebGL: { supported: boolean; software: boolean } | null = null;
+export interface WebGL2ProbeContext {
+  getExtension(name: string): unknown;
+  getParameter(pname: number): unknown;
+}
 
-function probeWebGL2(): { supported: boolean; software: boolean } {
-  if (cachedWebGL) return cachedWebGL;
-  if (typeof document === 'undefined') {
-    cachedWebGL = { supported: true, software: false };
-    return cachedWebGL;
-  }
+export interface WebGL2ProbeCanvas {
+  getContext(contextId: 'webgl2', options?: WebGLContextAttributes): WebGL2ProbeContext | null;
+}
+
+export function probeCanvasWebGL2(
+  createCanvas?: () => WebGL2ProbeCanvas,
+): BootGpuState {
+  const makeCanvas =
+    createCanvas ??
+    (typeof document !== 'undefined' ? () => document.createElement('canvas') : null);
+  if (!makeCanvas) return 'hw';
 
   try {
-    const canvas = document.createElement('canvas');
-    let gl = canvas.getContext('webgl2', {
+    let gl = makeCanvas().getContext('webgl2', {
       failIfMajorPerformanceCaveat: true,
       alpha: false,
       antialias: false,
       stencil: false,
-    }) as WebGL2RenderingContext | null;
+    });
     let software = false;
 
     if (!gl) {
-      gl = canvas.getContext('webgl2', {
+      gl = makeCanvas().getContext('webgl2', {
         alpha: false,
         antialias: false,
         stencil: false,
-      }) as WebGL2RenderingContext | null;
-      if (!gl) {
-        cachedWebGL = { supported: false, software: false };
-        return cachedWebGL;
-      }
+      });
+      if (!gl) return 'none';
       software = true;
     }
 
     if (!software) {
-      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info') as
+        | { UNMASKED_RENDERER_WEBGL: number }
+        | null;
       if (debugInfo) {
         const renderer = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '');
         if (SOFTWARE_RENDERER_RE.test(renderer)) {
@@ -55,31 +62,75 @@ function probeWebGL2(): { supported: boolean; software: boolean } {
       }
     }
 
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    cachedWebGL = { supported: true, software };
-    return cachedWebGL;
+    const loseExt = gl.getExtension('WEBGL_lose_context') as { loseContext?: () => void } | null;
+    loseExt?.loseContext?.();
+    return software ? 'sw' : 'hw';
   } catch {
-    cachedWebGL = { supported: false, software: false };
-    return cachedWebGL;
+    return 'none';
   }
+}
+
+export interface GpuGuardEnv {
+  readBootGpu?: () => string | null | undefined;
+  probeWebGL2?: () => BootGpuState;
+  getViewportWidth?: () => number;
+}
+
+export interface GpuGuard {
+  probeBootGpu(): BootGpuState;
+  probeStudyCapability(): StudyCapability;
+}
+
+export function createGpuGuard(env: GpuGuardEnv = {}): GpuGuard {
+  const readBootGpu =
+    env.readBootGpu ??
+    (() => (typeof document !== 'undefined' ? document.documentElement.dataset.bootGpu : undefined));
+  const probeWebGL2 = env.probeWebGL2 ?? (() => probeCanvasWebGL2());
+  const getViewportWidth =
+    env.getViewportWidth ?? (() => (typeof window !== 'undefined' ? window.innerWidth : STUDY_MIN_WIDTH));
+
+  let cachedGpu: BootGpuState | null = null;
+
+  function resolveGpu(): BootGpuState {
+    if (cachedGpu !== null) return cachedGpu;
+    const fromBoot = parseBootGpuState(readBootGpu());
+    cachedGpu = fromBoot ?? probeWebGL2();
+    return cachedGpu;
+  }
+
+  return {
+    probeBootGpu(): BootGpuState {
+      return resolveGpu();
+    },
+    probeStudyCapability(): StudyCapability {
+      const gpu = resolveGpu();
+      if (gpu === 'none') {
+        return { supported: false, autoStudy: false, reason: 'no-webgl2' };
+      }
+      if (gpu === 'sw') {
+        return { supported: true, autoStudy: false, reason: 'software-gpu' };
+      }
+      if (getViewportWidth() < STUDY_MIN_WIDTH) {
+        return { supported: true, autoStudy: false, reason: 'mobile' };
+      }
+      return { supported: true, autoStudy: true };
+    },
+  };
+}
+
+let defaultGuard: GpuGuard | null = null;
+
+function getDefaultGuard(): GpuGuard {
+  if (!defaultGuard) {
+    defaultGuard = createGpuGuard();
+  }
+  return defaultGuard;
 }
 
 export function probeBootGpu(): BootGpuState {
-  const gpu = probeWebGL2();
-  if (!gpu.supported) return 'none';
-  return gpu.software ? 'sw' : 'hw';
+  return getDefaultGuard().probeBootGpu();
 }
 
 export function probeStudyCapability(): StudyCapability {
-  const gpu = probeWebGL2();
-  if (!gpu.supported) {
-    return { supported: false, autoStudy: false, reason: 'no-webgl2' };
-  }
-  if (gpu.software) {
-    return { supported: true, autoStudy: false, reason: 'software-gpu' };
-  }
-  if (typeof window !== 'undefined' && window.innerWidth < STUDY_MIN_WIDTH) {
-    return { supported: true, autoStudy: false, reason: 'mobile' };
-  }
-  return { supported: true, autoStudy: true };
+  return getDefaultGuard().probeStudyCapability();
 }

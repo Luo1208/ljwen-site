@@ -20,6 +20,11 @@ export type StudyFallbackReason = 'mobile' | 'no-webgl2' | 'software-gpu';
 
 export type BootGpuState = 'hw' | 'sw' | 'none';
 
+export function parseBootGpuState(raw: string | null | undefined): BootGpuState | null {
+  if (raw === 'hw' || raw === 'sw' || raw === 'none') return raw;
+  return null;
+}
+
 export type StudyDesktopAppId = 'now' | 'profile' | 'works' | 'notes' | 'cabinet';
 
 export interface StudyReturnIntent {
@@ -43,6 +48,32 @@ export interface ResolveNavigationInput {
   viewportWidth: number;
   isDev: boolean;
   gpu: BootGpuState | (() => BootGpuState);
+}
+
+export interface PlanBootHeadInput {
+  pathname: string;
+  search: string;
+  viewportWidth: number;
+  isDev: boolean;
+  isPortrait: boolean;
+  hasStudyReturnState: boolean;
+  storedTheme: string | null | undefined;
+  probeGpu: () => BootGpuState;
+}
+
+export interface BootPreloadImage {
+  href: string;
+  priority?: 'high';
+  id?: 'threshold-preview';
+}
+
+export interface BootHeadPlan {
+  route: ReaderRoute;
+  bootMode?: 'lofi';
+  bootTheme?: 'dark';
+  bootGpu?: BootGpuState;
+  preloadImage?: BootPreloadImage;
+  entryChunks: 'paper' | 'study';
 }
 
 const QUERY_READER_DOCS: readonly ReaderDocKind[] = [
@@ -129,6 +160,48 @@ export function resolveNavigation(input: ResolveNavigationInput): ReaderRoute {
   }
 
   return { active: false, doc: 'home' };
+}
+
+export function planBootHead(input: PlanBootHeadInput): BootHeadPlan {
+  let probedGpu: BootGpuState | undefined;
+  const route = resolveNavigation({
+    pathname: input.pathname,
+    search: input.search,
+    viewportWidth: input.viewportWidth,
+    isDev: input.isDev,
+    gpu: () => {
+      if (probedGpu === undefined) {
+        probedGpu = input.probeGpu();
+      }
+      return probedGpu;
+    },
+  });
+
+  const plan: BootHeadPlan = {
+    route,
+    entryChunks: route.active ? 'paper' : 'study',
+  };
+  if (probedGpu !== undefined) {
+    plan.bootGpu = probedGpu;
+  }
+  if (route.active) {
+    plan.bootMode = 'lofi';
+    if (input.storedTheme === 'dark') {
+      plan.bootTheme = 'dark';
+    }
+    if (route.doc === 'home') {
+      plan.preloadImage = { href: '/textures/reading-lamplit.webp?v=walnut' };
+    }
+  } else if (!input.hasStudyReturnState) {
+    plan.preloadImage = {
+      href: input.isPortrait
+        ? '/textures/entry_threshold_portrait.webp'
+        : '/textures/entry_threshold_still.webp?v=walnut',
+      priority: 'high',
+      id: 'threshold-preview',
+    };
+  }
+  return plan;
 }
 
 export function buildReaderUrl(doc: ReaderDocKind = 'home', slug?: string): string {

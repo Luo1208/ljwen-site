@@ -14,65 +14,7 @@
       html[data-boot-mode='lofi'][data-boot-theme='dark'] body,
       html[data-boot-mode='lofi'][data-boot-theme='dark'] #root { background: #0c111a; color: #eee5d7; }
     </style>
-    <script>
-      (function () {
-        try {
-          var s = new URLSearchParams(location.search);
-          var p = location.pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '');
-          var isCleanReader = /^\/(about|work|works|posts|notes|cabinet|online)(\/|$)/.test(p);
-          var explicitReading = s.get('reading') === '1' || s.get('mode') === 'reading' || isCleanReader;
-          var explicitStudy = s.get('mode') === 'study';
-          if (explicitReading || (!explicitStudy && window.innerWidth < 960)) {
-            document.documentElement.dataset.bootMode = 'lofi';
-            if (localStorage.getItem('ljwen.v2.readerTheme.v1') === 'dark') {
-              document.documentElement.dataset.bootTheme = 'dark';
-            }
-          } else {
-            var hwGpu = false;
-            try {
-              var cv = document.createElement('canvas');
-              var gl = cv.getContext('webgl2', { failIfMajorPerformanceCaveat: true, alpha: false, antialias: false, stencil: false });
-              if (gl) {
-                var dbg = gl.getExtension('WEBGL_debug_renderer_info');
-                var ren = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-                hwGpu = !/SwiftShader|llvmpipe|Software Rasterizer|Microsoft Basic Render|Apple Software|Mesa OffScreen/i.test(ren);
-                var lc = gl.getExtension('WEBGL_lose_context');
-                if (lc) lc.loseContext();
-              }
-            } catch (e) {}
-            if (!hwGpu && !explicitStudy) {
-              document.documentElement.dataset.bootMode = 'lofi';
-              if (localStorage.getItem('ljwen.v2.readerTheme.v1') === 'dark') {
-                document.documentElement.dataset.bootTheme = 'dark';
-              }
-            }
-          }
-        } catch (e) {}
-
-        function hint(href, as, priority) {
-          var link = document.createElement('link');
-          link.rel = as ? 'preload' : 'modulepreload';
-          if (as) link.as = as;
-          if (priority) link.fetchPriority = priority;
-          link.href = href;
-          document.head.appendChild(link);
-          return link;
-        }
-        var paper = document.documentElement.dataset.bootMode === 'lofi';
-        if (paper && !isCleanReader && !s.get('doc')) {
-          hint('/textures/reading-lamplit.webp?v=walnut', 'image');
-        } else if (!paper && hwGpu && !history.state?.studyReturn) {
-          hint(matchMedia('(orientation: portrait)').matches
-            ? '/textures/entry_threshold_portrait.webp'
-            : '/textures/entry_threshold_still.webp?v=walnut', 'image', 'high').id = 'threshold-preview';
-        }
-        var meta = document.querySelector('meta[name="entry-chunks"]');
-        if (meta && (paper || hwGpu)) {
-          var chunks = paper ? meta.dataset.paper : meta.dataset.study;
-          if (chunks) chunks.split(',').forEach(function (href) { hint(href, null, 'high'); });
-        }
-      })();
-    </script>
+    <!-- @boot-head -->
   </head>
   <body>
     <div id="root"></div>

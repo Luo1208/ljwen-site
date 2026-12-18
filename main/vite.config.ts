@@ -1,6 +1,7 @@
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { buildSync } from 'esbuild';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import vinyl from './public/audio/vinyl/tracks.json';
@@ -13,6 +14,104 @@ import {
 } from './src/lib/siteNavigation.ts';
 
 const atlas = new URL('./public/xinggui/index.html', import.meta.url);
+const BOOT_HEAD_MARKER = '<!-- @boot-head -->';
+
+function normalizeDepPath(filePath: string): string {
+  const resolved = resolve(filePath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function bootHeadPlugin(): Plugin {
+  let rootDir = resolve(import.meta.dirname);
+  let isDev = false;
+  let cached: { code: string; deps: Map<string, number> } | null = null;
+  let devServer: ViteDevServer | null = null;
+
+  function isCacheFresh(entry: { deps: Map<string, number> }): boolean {
+    for (const [depPath, mtimeMs] of entry.deps) {
+      if (!existsSync(depPath) || statSync(depPath).mtimeMs !== mtimeMs) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function compileBootHead(): string {
+    if (cached && (!isDev || isCacheFresh(cached))) {
+      return cached.code;
+    }
+
+    const entryPoint = resolve(rootDir, 'src/lib/bootHead.ts');
+    const result = buildSync({
+      entryPoints: [entryPoint],
+      absWorkingDir: rootDir,
+      bundle: true,
+      format: 'iife',
+      minify: true,
+      target: 'es2022',
+      write: false,
+      metafile: true,
+      define: {
+        'import.meta.env.DEV': JSON.stringify(isDev),
+      },
+    });
+
+    const output = result.outputFiles?.[0];
+    if (!output) {
+      throw new Error('esbuild produced no output for src/lib/bootHead.ts');
+    }
+
+    const code = output.text.replace(/<\/script/gi, '<\\/script').trim();
+    const deps = new Map<string, number>();
+    for (const inputRel of Object.keys(result.metafile?.inputs ?? {})) {
+      const fullPath = resolve(rootDir, inputRel);
+      if (existsSync(fullPath)) {
+        deps.set(fullPath, statSync(fullPath).mtimeMs);
+        if (devServer) devServer.watcher.add(fullPath);
+      }
+    }
+    cached = { code, deps };
+    return code;
+  }
+
+  function invalidateIfDep(changedFile: string): boolean {
+    if (!cached) return false;
+    const normalized = normalizeDepPath(changedFile);
+    for (const depPath of cached.deps.keys()) {
+      if (normalizeDepPath(depPath) === normalized) {
+        cached = null;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  return {
+    name: 'boot-head-inline',
+    configResolved(config) {
+      rootDir = config.root;
+      isDev = config.command === 'serve';
+      cached = null;
+    },
+    configureServer(server) {
+      devServer = server;
+      server.watcher.on('change', (file) => {
+        if (invalidateIfDep(file)) {
+          server.ws.send({ type: 'full-reload' });
+        }
+      });
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        if (!html.includes(BOOT_HEAD_MARKER)) {
+          throw new Error(`Missing ${BOOT_HEAD_MARKER} placeholder in index.html`);
+        }
+        return html.replace(BOOT_HEAD_MARKER, () => `<script>${compileBootHead()}</script>`);
+      },
+    },
+  };
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -127,7 +226,7 @@ function staticRouteStubsPlugin(): Plugin {
 export default defineConfig({
   // Snapshot the same shelf for first paint and offline manifest fallback.
   define: { __VINYL_TRACKS__: vinyl.tracks },
-  plugins: [react(), {
+  plugins: [react(), bootHeadPlugin(), {
     name: 'study-subsite',
     // Presence is checked at page load / build, without requesting any subsite assets.
     transformIndexHtml(html) {
