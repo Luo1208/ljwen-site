@@ -1,13 +1,17 @@
-export type StudyFallbackReason = 'mobile' | 'no-webgl2' | 'software-gpu';
+import {
+  SOFTWARE_RENDERER_RE,
+  STUDY_MIN_WIDTH,
+  type BootGpuState,
+  type StudyFallbackReason,
+} from './siteNavigation.ts';
+
+export type { BootGpuState, StudyFallbackReason };
 
 export interface StudyCapability {
   supported: boolean;
   autoStudy: boolean;
   reason?: StudyFallbackReason;
 }
-
-const SOFTWARE_RENDERER_RE =
-  /SwiftShader|llvmpipe|Software Rasterizer|Microsoft Basic Render|Apple Software|Mesa OffScreen/i;
 
 let cachedWebGL: { supported: boolean; software: boolean } | null = null;
 
@@ -60,6 +64,12 @@ function probeWebGL2(): { supported: boolean; software: boolean } {
   }
 }
 
+export function probeBootGpu(): BootGpuState {
+  const gpu = probeWebGL2();
+  if (!gpu.supported) return 'none';
+  return gpu.software ? 'sw' : 'hw';
+}
+
 export function probeStudyCapability(): StudyCapability {
   const gpu = probeWebGL2();
   if (!gpu.supported) {
@@ -68,7 +78,7 @@ export function probeStudyCapability(): StudyCapability {
   if (gpu.software) {
     return { supported: true, autoStudy: false, reason: 'software-gpu' };
   }
-  if (typeof window !== 'undefined' && window.innerWidth < 960) {
+  if (typeof window !== 'undefined' && window.innerWidth < STUDY_MIN_WIDTH) {
     return { supported: true, autoStudy: false, reason: 'mobile' };
   }
   return { supported: true, autoStudy: true };

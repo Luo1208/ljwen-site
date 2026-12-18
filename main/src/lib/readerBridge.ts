@@ -1,15 +1,29 @@
 import { flushSync } from 'react-dom';
-import type { DesktopAppId } from '../scene/monitorCanvas';
-import { probeStudyCapability, type StudyFallbackReason } from './gpuGuard';
+import { probeBootGpu } from './gpuGuard.ts';
+import {
+  READER_THEME_STORAGE_KEY,
+  buildReaderUrl,
+  buildStudyReturnUrl,
+  resolveNavigation,
+  type BootGpuState,
+  type ReaderDocKind,
+  type ReaderRoute,
+  type StudyFallbackReason,
+  type StudyReturnIntent,
+} from './siteNavigation.ts';
 
-export type ReaderDocKind = 'home' | 'about' | 'works' | 'work' | 'notes' | 'post' | 'cabinet' | 'online';
-
-export interface ReaderRoute {
-  active: boolean;
-  doc: ReaderDocKind;
-  slug?: string;
-  fallbackReason?: StudyFallbackReason;
-}
+export {
+  READER_THEME_STORAGE_KEY,
+  buildReaderUrl,
+  buildStudyReturnUrl,
+};
+export type {
+  BootGpuState,
+  ReaderDocKind,
+  ReaderRoute,
+  StudyFallbackReason,
+  StudyReturnIntent,
+};
 
 export interface ReadProgressRecord {
   pct: number;
@@ -23,96 +37,24 @@ export function resumePassage(record?: ReadProgressRecord) {
   return record?.pinned || (record?.pct === 100 ? undefined : record?.anchor);
 }
 
-export interface StudyReturnIntent {
-  station: 'monitor' | 'overview';
-  app: DesktopAppId;
-  lampOn?: boolean;
-  postSlug?: string;
-  workSlug?: string;
-}
-
 // The new manuscripts replace the old paragraphs, including at two existing URLs.
 // Keep the previous edition's marks intact rather than pinning unrelated text.
 const PROGRESS_KEY = 'ljwen.v2.readProgress.v4';
 const RECENT_KEY = 'ljwen.v2.recentPosts.v3';
-const THEME_KEY = 'ljwen.v2.readerTheme.v1';
 
 const readerListeners = new Set<() => void>();
-
-function parseCleanPathRoute(pathname: string): ReaderRoute | null {
-  const trimmed = pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '');
-  if (!trimmed || trimmed === '/') return null;
-  const parts = trimmed.split('/').filter(Boolean);
-  if (parts.length === 0) return null;
-  const [head, second] = parts;
-  if (head === 'about' && !second) return { active: true, doc: 'about' };
-  if (head === 'online' && !second) return { active: true, doc: 'online' };
-  if (head === 'cabinet' && !second) return { active: true, doc: 'cabinet' };
-  if ((head === 'works' || head === 'work') && !second) return { active: true, doc: 'works' };
-  if ((head === 'works' || head === 'work') && second) return { active: true, doc: 'work', slug: decodeURIComponent(second) };
-  if ((head === 'notes' || head === 'posts') && !second) return { active: true, doc: 'notes' };
-  if ((head === 'notes' || head === 'posts') && second) return { active: true, doc: 'post', slug: decodeURIComponent(second) };
-  return null;
-}
 
 export function parseReaderRoute(
   search = window.location.search,
   pathname = window.location.pathname,
 ): ReaderRoute {
-  const params = new URLSearchParams(search);
-  const explicitReading = params.get('reading') === '1' || params.get('mode') === 'reading';
-  if (explicitReading) {
-    const rawDoc = params.get('doc') || 'home';
-    const valid: ReaderDocKind[] = ['home', 'about', 'works', 'work', 'notes', 'post', 'cabinet', 'online'];
-    const doc = valid.includes(rawDoc as ReaderDocKind) ? (rawDoc as ReaderDocKind) : 'home';
-    const slug = params.get('slug') || undefined;
-    return { active: true, doc, slug };
-  }
-
-  const pathRoute = parseCleanPathRoute(pathname);
-  if (pathRoute) return pathRoute;
-
-  const explicitStudy =
-    params.get('mode') === 'study' ||
-    (import.meta.env.DEV &&
-      (params.get('screen') === '1' ||
-        params.get('thresholdStill') === '1' ||
-        params.has('page')));
-
-  // Opening a phone's paper edition doesn't need a temporary WebGL context.
-  if (!explicitStudy && window.innerWidth < 960) {
-    return { active: true, doc: 'home', fallbackReason: 'mobile' };
-  }
-  const cap = probeStudyCapability();
-  if (!cap.supported) {
-    return { active: true, doc: 'home', fallbackReason: 'no-webgl2' };
-  }
-  if (!explicitStudy && !cap.autoStudy) {
-    return { active: true, doc: 'home', fallbackReason: cap.reason };
-  }
-
-  return { active: false, doc: 'home' };
-}
-
-export function buildReaderUrl(doc: ReaderDocKind = 'home', slug?: string): string {
-  const url = new URL(window.location.href);
-  url.pathname = '/';
-  url.search = '';
-  url.searchParams.set('reading', '1');
-  if (doc !== 'home') url.searchParams.set('doc', doc);
-  if (slug) url.searchParams.set('slug', slug);
-  return url.pathname + url.search;
-}
-
-export function buildStudyReturnUrl(forceStudy = false): string {
-  const url = new URL(window.location.href);
-  url.pathname = '/';
-  url.searchParams.delete('reading');
-  url.searchParams.delete('mode');
-  url.searchParams.delete('doc');
-  url.searchParams.delete('slug');
-  if (forceStudy) url.searchParams.set('mode', 'study');
-  return url.pathname + (url.search ? url.search : '');
+  return resolveNavigation({
+    pathname,
+    search,
+    viewportWidth: window.innerWidth,
+    isDev: import.meta.env.DEV,
+    gpu: probeBootGpu,
+  });
 }
 
 export function readAllProgress(): Record<string, ReadProgressRecord> {
@@ -205,7 +147,7 @@ export function subscribeReaderState(fn: () => void): () => void {
 
 export function loadReaderTheme(): 'light' | 'dark' {
   try {
-    return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light';
+    return localStorage.getItem(READER_THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
   } catch {
     return 'light';
   }
@@ -213,7 +155,7 @@ export function loadReaderTheme(): 'light' | 'dark' {
 
 export function saveReaderTheme(theme: 'light' | 'dark'): void {
   try {
-    localStorage.setItem(THEME_KEY, theme);
+    localStorage.setItem(READER_THEME_STORAGE_KEY, theme);
   } catch {
     // ignore
   }

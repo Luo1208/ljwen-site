@@ -92,7 +92,7 @@ export function RealPaperReader({ route, onNavigate, onEnterStudy, soundOn, onTo
   const mark = essay && progress[essay.slug];
   const channel = doc === 'post' ? 'notes' : doc === 'work' ? 'works' : doc;
   const target: DesktopAppId = channel === 'notes' || channel === 'works' || channel === 'cabinet' ? channel
-    : channel === 'home' ? 'now' : 'profile';
+    : channel === 'home' || channel === 'not-found' ? 'now' : 'profile';
   const enter = () => onEnterStudy({ app: target, postSlug: essay?.slug, workSlug: work?.slug });
   const studyLabel = history.state?.deskDepth ? '回到书房' : '进书房';
 
@@ -316,12 +316,20 @@ export function RealPaperReader({ route, onNavigate, onEnterStudy, soundOn, onTo
         <Cabinet from="paper"/>
       </>}
       {doc === 'online' && <Correspondence/>}
-      {((doc === 'post' && !essay) || (doc === 'work' && !work)) && <>
+      {((doc === 'post' && !essay) || (doc === 'work' && !work) || doc === 'not-found') && <>
         <h1 className="rr-h1">这页找不到了</h1>
         <p className="rr-lead">可能是旧链接。去目录里找找看？</p>
-        <a className="rr-inline-link" {...link(doc === 'post' ? 'notes' : 'works')}>
-          {doc === 'post' ? '全部手记' : '全部造物'} <ArrowRight size={14}/>
-        </a>
+        {doc === 'not-found' ? (
+          <div className="rr-return-banner">
+            <a className="rr-inline-link" {...link('home')}>纸本首页 <ArrowRight size={14}/></a>
+            <a className="rr-inline-link" {...link('notes')}>全部手记 <ArrowRight size={14}/></a>
+            <a className="rr-inline-link" {...link('works')}>全部造物 <ArrowRight size={14}/></a>
+          </div>
+        ) : (
+          <a className="rr-inline-link" {...link(doc === 'post' ? 'notes' : 'works')}>
+            {doc === 'post' ? '全部手记' : '全部造物'} <ArrowRight size={14}/>
+          </a>
+        )}
       </>}
     </main>
     <footer className="rr-footer">

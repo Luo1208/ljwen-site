@@ -6,6 +6,11 @@ import { gzipSync } from 'node:zlib';
 import vinyl from './public/audio/vinyl/tracks.json';
 import { essays } from './src/data/essays';
 import { works } from './src/data/works';
+import {
+  READER_THEME_STORAGE_KEY,
+  buildReaderUrl,
+  buildStaticRouteStubs,
+} from './src/lib/siteNavigation.ts';
 
 const atlas = new URL('./public/xinggui/index.html', import.meta.url);
 
@@ -44,7 +49,7 @@ function buildNotFoundHtml(): string {
       a:hover,a:focus-visible{outline:2px solid var(--a);outline-offset:2px}
     </style>
     <script>
-      try{if(localStorage.getItem('ljwen.v2.readerTheme.v1')==='dark')document.documentElement.dataset.theme='dark'}catch(e){}
+      try{if(localStorage.getItem(${JSON.stringify(READER_THEME_STORAGE_KEY)})==='dark')document.documentElement.dataset.theme='dark'}catch(e){}
     </script>
   </head>
   <body>
@@ -99,25 +104,7 @@ function staticRouteStubsPlugin(): Plugin {
       );
       writeFileSync(indexPath, baseHtml, 'utf8');
 
-      const routes: Array<{ path: string; title: string; description?: string }> = [
-        { path: 'about', title: '关于我 · 空想阁' },
-        { path: 'work', title: '造物 · 空想阁' },
-        { path: 'works', title: '造物 · 空想阁' },
-        { path: 'posts', title: '手记 · 空想阁' },
-        { path: 'notes', title: '手记 · 空想阁' },
-        { path: 'cabinet', title: '藏录 · 空想阁' },
-        { path: 'online', title: '写信给我 · 空想阁' },
-        ...essays.map((e) => ({
-          path: `posts/${e.slug}`,
-          title: `${e.title} · 空想阁`,
-          description: e.excerpt,
-        })),
-        ...works.map((w) => ({
-          path: `work/${w.slug}`,
-          title: `${w.title} · 空想阁`,
-          description: w.summary,
-        })),
-      ];
+      const routes = buildStaticRouteStubs(essays, works);
 
       for (const route of routes) {
         const dir = join(outDir, route.path);
@@ -152,7 +139,7 @@ export default defineConfig({
         if (/^\/xinggui\/(?:index\.html)?(?:\?|$)/.test(req.url ?? '')) {
           if (!existsSync(atlas)) {
             res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
-            res.end('<title>星轨手记</title>星图整理中。<a href="/?reading=1&doc=cabinet">返回藏录</a>');
+            res.end(`<title>星轨手记</title>星图整理中。<a href="${buildReaderUrl('cabinet')}">返回藏录</a>`);
             return;
           }
           req.url = req.url!.replace(/^\/xinggui\/(?=\?|$)/, '/xinggui/index.html');

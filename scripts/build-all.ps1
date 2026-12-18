@@ -48,6 +48,22 @@ try {
   Pop-Location
 }
 
+Write-Host "`n=== Running Node unit tests ===" -ForegroundColor Cyan
+Push-Location $Root
+try {
+  $unitTests = @()
+  foreach ($testRoot in @((Join-Path $MainDir 'tests'), (Join-Path $Root 'shared'))) {
+    if (Test-Path $testRoot) {
+      $unitTests += Get-ChildItem -Path $testRoot -Recurse -File | Where-Object { $_.Name -match '\.test\.(ts|mjs)$' } | ForEach-Object { $_.FullName }
+    }
+  }
+  if ($unitTests.Count -eq 0) { throw "No Node unit tests found under main/tests/ or shared/" }
+  node --test @unitTests
+  if ($LASTEXITCODE -ne 0) { throw "Node unit tests failed" }
+} finally {
+  Pop-Location
+}
+
 if (-not $SkipGuardrails) {
   Write-Host "`n=== Running deterministic guardrails ===" -ForegroundColor Cyan
   Push-Location $Root

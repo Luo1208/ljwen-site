@@ -5,7 +5,7 @@
  *
  * Usage:
  *   node scripts/check_guardrails.mjs         # fast check (pre-commit hook)
- *   node scripts/check_guardrails.mjs --full  # also run TypeScript typechecks
+ *   node scripts/check_guardrails.mjs --full  # also run TypeScript typechecks & Node unit tests
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -206,7 +206,7 @@ check(
   `Subsite slots valid (${subsiteDirs.join(', ')})`,
 );
 
-// 4. Optional --full TypeScript typecheck across main + all subsites
+// 4. Optional --full TypeScript typecheck & Node native unit tests across main + all subsites
 if (FULL) {
   function runLocalTsc(projectDir, args, label) {
     const tscBin = path.join(projectDir, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -224,6 +224,36 @@ if (FULL) {
   runLocalTsc(path.join(ROOT, 'main'), ['--noEmit'], 'main/');
   for (const name of subsiteDirs) {
     runLocalTsc(path.join(subsitesDir, name), ['-b', '--noEmit'], `subsites/${name}/`);
+  }
+
+  function collectUnitTests(dir, out = []) {
+    if (!existsSync(dir)) return out;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        collectUnitTests(full, out);
+      } else if (/\.test\.(?:ts|mjs)$/.test(entry.name)) {
+        out.push(full);
+      }
+    }
+    return out;
+  }
+
+  const unitTests = [
+    ...collectUnitTests(path.join(ROOT, 'main', 'tests')),
+    ...collectUnitTests(path.join(ROOT, 'shared')),
+  ];
+  if (unitTests.length === 0) {
+    check(false, 'No Node unit test files found under main/tests/ or shared/');
+  } else {
+    try {
+      execFileSync(process.execPath, ['--test', ...unitTests], { cwd: ROOT, stdio: 'pipe' });
+      const labels = unitTests.map((f) => path.relative(ROOT, f).replaceAll('\\', '/'));
+      check(true, `Node unit tests passed (${labels.join(', ')})`);
+    } catch (err) {
+      const output = [err.stdout?.toString(), err.stderr?.toString()].filter(Boolean).join('\n') || err.message;
+      check(false, `Node unit tests failed:\n${output}`);
+    }
   }
 }
 
