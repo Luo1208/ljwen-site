@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .bg { fill: #F3EFE6; stroke: #18191F; stroke-opacity: 0.72; }
+    .glyph { fill: #18191F; }
+    .dot { fill: #9C351E; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0C111A; stroke: #F3EFE6; stroke-opacity: 0.22; }
+      .glyph { fill: #F3EFE6; }
+      .dot { fill: #C94A2E; }
+    }
+  </style>
+  <rect class="bg" x="1" y="1" width="30" height="30" rx="3.8" stroke-width="0.9" />
+  <path class="glyph" d="M7.1 7.2h7.3v0.95c-1.45.12-2.05.52-2.05 1.85v13.25h4.55c2.05 0 2.85-.75 3.38-3.65h0.97l-0.32 4.8H7.1v-0.95c1.45-.12 2.05-.52 2.05-1.85V10c0-1.33-.6-1.73-2.05-1.85V7.2z" />
+  <rect class="dot" x="22.1" y="21.2" width="3.2" height="3.2" />
+</svg>

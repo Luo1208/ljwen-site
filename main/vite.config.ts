@@ -24,7 +24,7 @@ function buildNotFoundHtml(): string {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
-    <link rel="icon" type="image/svg+xml" href="/moon-read.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>档案缺页 · 空想阁 · LJWen</title>
     <style>
       @font-face{font-family:'Cormorant Garamond';src:url('/fonts/cormorant-garamond-latin.woff2') format('woff2');font-weight:400 700;font-display:swap}

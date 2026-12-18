@@ -20,8 +20,16 @@
 - 撰写页面文案、标题、术语或对外描述 → 先读 [GLOSSARY.md](GLOSSARY.md)
 - 新增手记、新增造物、挂载新独立子站或重裁本地 WOFF2 字体 → 先读 [CODING_STANDARDS.md](CODING_STANDARDS.md)
 - 调整双模式分流、3D 渲染管线、静态多页路由或部署架构 → 先读 [docs/adr/0002-v2-3d-study-production-architecture.md](docs/adr/0002-v2-3d-study-production-architecture.md)
-- 开展多轮探索、建地图或记录规格书（存 `.scratch/<slug>/`，已 gitignore）→ 先读 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)
-- 维护术语表或新增 ADR → 遵守 [docs/agents/domain.md](docs/agents/domain.md)
+
+## Agent skills
+
+### Issue tracker
+
+本仓的议题、规格书与 Wayfinder 地图统一存放在 GitHub Issues（`Luo1208/ljwen-site`），通过 `gh` CLI 读写（公开仓库，严守零入口脱敏红线）。详见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
+
+### Domain docs
+
+单上下文领域文档布局（根目录 `GLOSSARY.md` 与 `docs/adr/`）。详见 [docs/agents/domain.md](docs/agents/domain.md)。
 
 ## 标准工作流命令
 
