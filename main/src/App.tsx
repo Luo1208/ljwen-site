@@ -404,7 +404,9 @@ export function App({ initialReader }: {
           onHover: () => {
             // Felix-restrained: pure cursor + physical 3D reaction
           },
-          onTelemetry: (t) => setTelemetry(t),
+          onTelemetry: (t) => {
+            if (import.meta.env.DEV) setTelemetry(t);
+          },
           onInteractionEvent: (ev) => {
             switch (ev.type) {
               case 'lamp-toggle':

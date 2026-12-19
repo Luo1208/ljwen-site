@@ -92,6 +92,10 @@ export class LivingRainWindowSystem {
   private impactSpawnAccum = 0;
   private simAccum = 0;
   private trailInitialized = false;
+  private exteriorInitialized = false;
+  private lastParallaxX = Number.NaN;
+  private lastParallaxY = Number.NaN;
+  private readonly drawSize = new THREE.Vector2();
 
   constructor(
     vistaTex: THREE.Texture,
@@ -100,9 +104,9 @@ export class LivingRainWindowSystem {
     viewportW: number,
     viewportH: number,
   ) {
-    // --- 1. High-resolution Exterior RT ---
-    const rtW = Math.max(768, Math.min(1280, Math.round(viewportW * 0.85)));
-    const rtH = Math.max(512, Math.min(860, Math.round(viewportH * 0.85)));
+    // --- 1. Native-plate-capped Exterior RT (vista plate is 1024x576) ---
+    const rtW = Math.max(640, Math.min(1024, Math.round(viewportW * 0.72)));
+    const rtH = Math.max(360, Math.min(576, Math.round(viewportH * 0.72)));
     this.exteriorRT = new THREE.WebGLRenderTarget(rtW, rtH, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -879,9 +883,10 @@ export class LivingRainWindowSystem {
   }
 
   public resize(viewportW: number, viewportH: number): void {
-    const rtW = Math.max(768, Math.min(1280, Math.round(viewportW * 0.85)));
-    const rtH = Math.max(512, Math.min(860, Math.round(viewportH * 0.85)));
+    const rtW = Math.max(640, Math.min(1024, Math.round(viewportW * 0.72)));
+    const rtH = Math.max(360, Math.min(576, Math.round(viewportH * 0.72)));
     this.exteriorRT.setSize(rtW, rtH);
+    this.exteriorInitialized = false;
   }
 
   public update(
@@ -894,19 +899,33 @@ export class LivingRainWindowSystem {
     parallaxX: number,
     parallaxY: number,
     reducedMotion: boolean,
+    windowVisible = true,
+    highCadence = false,
   ): void {
     const time = reducedMotion ? 0 : elapsed;
+    const pX = reducedMotion ? 0 : parallaxX;
+    const pY = reducedMotion ? 0 : parallaxY;
     this.cityMat.uniforms.uTime.value = time;
-    this.cityMat.uniforms.uParallax.value.set(reducedMotion ? 0 : parallaxX, reducedMotion ? 0 : parallaxY);
+    this.cityMat.uniforms.uParallax.value.set(pX, pY);
     this.rainSheetFarMat.uniforms.uTime.value = time;
     this.rainSheetMidMat.uniforms.uTime.value = time;
     this.rainSheetNearMat.uniforms.uTime.value = time;
+
+    renderer.getDrawingBufferSize(this.drawSize);
+    this.glassMat.uniforms.uResolution.value.copy(this.drawSize);
+    this.glassMat.uniforms.uTime.value = time;
+    this.glassMat.uniforms.uLampMix.value = lampMix;
+    this.glassMat.uniforms.uWindowZoom.value = windowZoom;
+
+    if (!windowVisible && this.trailInitialized && this.exteriorInitialized) {
+      return;
+    }
 
     const prevTarget = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
 
     let needsDropRender = !this.trailInitialized;
-    if (!reducedMotion) {
+    if (!reducedMotion && windowVisible) {
       this.simAccum += dt;
       if (this.simAccum >= 1 / 30) {
         const stepDt = Math.min(0.06, this.simAccum);
@@ -935,20 +954,23 @@ export class LivingRainWindowSystem {
       renderer.render(this.trailScene, this.dropCam);
     }
 
-    renderer.autoClear = true;
-    renderer.setRenderTarget(this.exteriorRT);
-    renderer.clear();
-    renderer.render(this.exteriorScene, camera);
+    const parallaxChanged =
+      !Number.isFinite(this.lastParallaxX) ||
+      Math.abs(pX - this.lastParallaxX) + Math.abs(pY - this.lastParallaxY) > 0.004;
+    const needsExteriorRender =
+      !this.exteriorInitialized || highCadence || needsDropRender || parallaxChanged;
+    if (needsExteriorRender) {
+      this.lastParallaxX = pX;
+      this.lastParallaxY = pY;
+      this.exteriorInitialized = true;
+      renderer.autoClear = true;
+      renderer.setRenderTarget(this.exteriorRT);
+      renderer.clear();
+      renderer.render(this.exteriorScene, camera);
+    }
 
     renderer.setRenderTarget(prevTarget);
     renderer.autoClear = prevAutoClear;
-
-    const drawSize = new THREE.Vector2();
-    renderer.getDrawingBufferSize(drawSize);
-    this.glassMat.uniforms.uResolution.value.copy(drawSize);
-    this.glassMat.uniforms.uTime.value = time;
-    this.glassMat.uniforms.uLampMix.value = lampMix;
-    this.glassMat.uniforms.uWindowZoom.value = windowZoom;
   }
 
   public dispose(): void {

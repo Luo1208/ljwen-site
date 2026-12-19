@@ -266,7 +266,7 @@ const CAMERA_PRESETS: Record<StationId, CameraPreset> = {
     // Q6-4 Shifted gently right (+X) so upper-right brass wind chime sits cleanly at ~61% X, well left of the top-right nav links!
     pos: new THREE.Vector3(0.02, 0.84, 0.30),
     target: new THREE.Vector3(0.02, 0.82, -1.04),
-    fov: 42,
+    fov: 37,
     minZoom: 0.72,
     maxZoom: 1.24,
   },
@@ -402,6 +402,13 @@ const CAMERA_PRESETS: Record<StationId, CameraPreset> = {
 const THRESHOLD_ENTRY_POS = new THREE.Vector3(-0.06, 0.505, 2.12);
 const THRESHOLD_ENTRY_TARGET = new THREE.Vector3(0.08, 0.26, -0.08);
 const HOST_SWITCH_X = [.0245, .0375, .0505];
+const WINDOW_HIDDEN_STATIONS = new Set<StationId>([
+  'starry-night', 'wall-clock', 'runners', 'bib',
+  'photo-pb', 'photo-osako', 'photo-messi', 'photo-vingegaard',
+  'pinboard', 'photo-huashan', 'tomorrow-box', 'bench', 'cipher',
+  'trophy-alhilm', 'trophy-ballon', 'trophy-bike',
+]);
+const DPR_TIERS = [1.5, 1.25, 1.0] as const;
 
 export class StudySceneEngine {
   private readonly container: HTMLElement;
@@ -446,7 +453,16 @@ export class StudySceneEngine {
   private enteredAt = -Infinity;
   private firstLightPending = false;
 
-  private warmEnv!: THREE.Texture;
+  private warmEnv: THREE.Texture | null = null;
+  private warmEnvUniform: { value: THREE.Texture } | null = null;
+  private lmRoomCold: THREE.Texture | null = null;
+  private lmHeroCold: THREE.Texture | null = null;
+  private lmRoomWarm: THREE.Texture | null = null;
+  private lmHeroWarm: THREE.Texture | null = null;
+  private warmLightingReady = false;
+  private warmLightingPromise: Promise<void> | null = null;
+  private desiredLampOn = false;
+  private snapWarmOnReady = false;
   private coldEnv!: THREE.Texture;
   private softShadowTex: THREE.CanvasTexture;
 
@@ -488,6 +504,8 @@ export class StudySceneEngine {
   // V13 Q4-A: Felix-style automatic camera-proximity fade-out for FloorLamp_L & FloorLamp_R (ZERO artwork occlusion!)
   private floorLampLParts: THREE.Mesh[] = [];
   private floorLampRParts: THREE.Mesh[] = [];
+  private floorLampLFade = { value: 1.0 };
+  private floorLampRFade = { value: 1.0 };
   private floorLampLAlpha = 1.0;
   private floorLampRAlpha = 1.0;
 
@@ -739,12 +757,28 @@ export class StudySceneEngine {
   private monitorDomLocked = false;
   private preGateGlbBytes = 0;
   private postGateBytes = 0;
+  private canvasRect: DOMRect | null = null;
+  private activeFrameCount = 0;
+  private activeFrameEma = 16.7;
+  private slowFrameStreak = 0;
+  private fastFrameStreak = 0;
+  private lastDprChangeMs = 0;
+  private maxDpr = 1.5;
+  private currentDpr = 1.5;
+  private readonly _camFwd = new THREE.Vector3();
+  private readonly _camDown = new THREE.Vector3();
+  private readonly _tmpVecA = new THREE.Vector3();
+  private readonly _tmpVecB = new THREE.Vector3();
+  private readonly _tmpVecC = new THREE.Vector3();
+  private readonly _tmpVecD = new THREE.Vector3();
+  private readonly _tmpSph = new THREE.Spherical();
+  private readonly _drawBuf = new THREE.Vector2();
   private reducedMotion = false;
   private readonly motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   private onMotionPreference = () => {
     this.reducedMotion = this.motionPreference.matches;
   };
-  private expectedPreGateBytes = import.meta.env.DEV ? 10_500_000 : 7_450_000;
+  private expectedPreGateBytes = import.meta.env.DEV ? 7_600_000 : 4_750_000;
   private loadStage = '加载高写实 Cycles 双光影书房…';
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
@@ -755,7 +789,9 @@ export class StudySceneEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.maxDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.currentDpr = this.maxDpr;
+    const dpr = this.currentDpr;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -848,6 +884,7 @@ export class StudySceneEngine {
     this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
     this.bindEvents();
+    this.refreshCanvasRect();
   }
 
   private computeAdaptiveFov(baseFov: number): number {
@@ -894,39 +931,34 @@ export class StudySceneEngine {
   public async init(): Promise<void> {
     this.loadStage = '准备雨夜书房…';
     this.callbacks.onProgress(0.01, 0, this.loadStage);
-    // Both presets must be real at first paint. Overlap their I/O with geometry
-    // instead of constructing two temporary probes and rebuilding after entry.
-    // Left-wall running bibs are completely off-screen at initial desk pose, so
-    // defer their 380 KB decode until after onReady (except direct ?page=shoes in dev).
+    // Load only the initial cold lighting state pre-gate; warm lightmaps/HDRI &
+    // offscreen running bibs load post-gate after onReady so entry opens much faster.
     const eagerBibs = import.meta.env.DEV && window.demo.page === 'shoes';
-    const [warm, cold, roomRoot, heroRoot, dynRoot, lmRoomWarm, lmHeroWarm, lmRoomCold, lmHeroCold, vistaTex, depthTex, lightsTex, bibs] = await Promise.all([
-      loadCyclesHDRItoPMREM(this.renderer, '/textures/env_study_warm_v8.webp'),
+    const [cold, roomRoot, heroRoot, dynRoot, lmRoomCold, lmHeroCold, vistaTex, depthTex, lightsTex, bibs] = await Promise.all([
       loadCyclesHDRItoPMREM(this.renderer, '/textures/env_study_cold_v8.webp'),
       this.fetchAndLoadGlb('/models/study_room_v8.glb'),
       this.fetchAndLoadGlb('/models/study_hero_v8.glb'),
       this.fetchAndLoadGlb('/models/study_dynamic_v8.glb'),
-      this.texLoader.load('/textures/lm_room_warm_v8.webp', { srgb: false, flipY: false, wrap: THREE.ClampToEdgeWrapping }),
-      this.texLoader.load('/textures/lm_hero_warm_v8.webp', { srgb: false, flipY: false, wrap: THREE.ClampToEdgeWrapping }),
       this.texLoader.load('/textures/lm_room_cold_v8.webp', { srgb: false, flipY: false, wrap: THREE.ClampToEdgeWrapping }),
       this.texLoader.load('/textures/lm_hero_cold_v8.webp', { srgb: false, flipY: false, wrap: THREE.ClampToEdgeWrapping }),
       this.texLoader.load('/textures/classical_rain_4f_vista.webp', { srgb: true, wrap: THREE.ClampToEdgeWrapping }),
       this.texLoader.load('/textures/classical_rain_4f_depth.webp', { srgb: false, wrap: THREE.ClampToEdgeWrapping }),
       this.texLoader.load('/textures/classical_rain_4f_lights.webp', { srgb: false, wrap: THREE.ClampToEdgeWrapping }),
       eagerBibs ? loadBibs(this.texLoader) : Promise.resolve<THREE.Texture[]>([]),
-      // Canvas lettering needs the full set. Overlap it with the model downloads.
-      window.demo.fonts,
     ]);
     if (this.disposed) return;
-    this.warmEnv = warm.envTex;
     this.coldEnv = cold.envTex;
-    this.preGateGlbBytes += warm.transferBytes + cold.transferBytes;
+    this.lmRoomCold = lmRoomCold;
+    this.lmHeroCold = lmHeroCold;
+    this.warmEnvUniform = { value: this.coldEnv };
+    this.preGateGlbBytes += cold.transferBytes;
     this.scene.environment = this.glassesLensScene.environment = this.coldEnv;
     this.roomCyclesUniforms = {
       uCabinetFill: this.cabinetFill,
       uShelfLight: { value: this.shelfLight },
       uRadioSpill: { value: this.radioSpill },
       uInspectLight: { value: this.inspectLightVec },
-      uLmWarm: { value: lmRoomWarm },
+      uLmWarm: { value: lmRoomCold },
       uLmCold: { value: lmRoomCold },
       uLampMix: this.sharedUniforms.uLampMix,
       uBakeGain: { value: 1.0 },
@@ -937,7 +969,7 @@ export class StudySceneEngine {
       uShelfLight: { value: this.shelfLight },
       uRadioSpill: { value: this.radioSpill },
       uInspectLight: { value: this.inspectLightVec },
-      uLmWarm: { value: lmHeroWarm },
+      uLmWarm: { value: lmHeroCold },
       uLmCold: { value: lmHeroCold },
       uLampMix: this.sharedUniforms.uLampMix,
       uBakeGain: { value: 1.0 },
@@ -966,8 +998,8 @@ export class StudySceneEngine {
     this.scene.traverse(o => {
       if (o instanceof THREE.Light || o.name === 'Host_OledScreen') o.layers.enable(1);
     });
-    blendStudyReflections(this.scene, this.warmEnv, this.sharedUniforms.uLampMix);
-    blendStudyReflections(this.glassesLensScene, this.warmEnv, this.sharedUniforms.uLampMix);
+    blendStudyReflections(this.scene, this.warmEnvUniform, this.sharedUniforms.uLampMix);
+    blendStudyReflections(this.glassesLensScene, this.warmEnvUniform, this.sharedUniforms.uLampMix);
     this.updateClockVisuals(true);
     this.updateLightingRig(0);
 
@@ -999,6 +1031,14 @@ export class StudySceneEngine {
       if (this.disposed) return;
       this.callbacks.onProgress(1.0, totalPreGate, '书房就绪');
       this.callbacks.onReady(totalPreGate);
+      void this.ensureWarmLighting();
+      void window.demo.fonts
+        ?.then(() => {
+          if (!this.disposed) this.refreshCanvasesForFonts();
+        })
+        .catch(() => {
+          // Keep fallback lettering if background font load fails
+        });
       if (!eagerBibs) {
         void loadBibs(this.texLoader)
           .then((loaded) => {
@@ -1014,6 +1054,66 @@ export class StudySceneEngine {
           });
       }
     });
+  }
+
+  private ensureWarmLighting(): Promise<void> {
+    if (this.warmLightingReady) return Promise.resolve();
+    if (this.warmLightingPromise) return this.warmLightingPromise;
+    const bytesBefore = this.texLoader.metrics.totalTransferBytes;
+    this.warmLightingPromise = Promise.all([
+      loadCyclesHDRItoPMREM(this.renderer, '/textures/env_study_warm_v8.webp'),
+      this.texLoader.load('/textures/lm_room_warm_v8.webp', { srgb: false, flipY: false, wrap: THREE.ClampToEdgeWrapping }),
+      this.texLoader.load('/textures/lm_hero_warm_v8.webp', { srgb: false, flipY: false, wrap: THREE.ClampToEdgeWrapping }),
+    ])
+      .then(([warm, lmRoomWarm, lmHeroWarm]) => {
+        if (this.disposed) {
+          warm.envTex.dispose();
+          lmRoomWarm.dispose();
+          lmHeroWarm.dispose();
+          return;
+        }
+        this.warmEnv = warm.envTex;
+        this.lmRoomWarm = lmRoomWarm;
+        this.lmHeroWarm = lmHeroWarm;
+        if (this.warmEnvUniform) this.warmEnvUniform.value = warm.envTex;
+        this.roomCyclesUniforms.uLmWarm.value = lmRoomWarm;
+        this.heroCyclesUniforms.uLmWarm.value = lmHeroWarm;
+        this.postGateBytes += warm.transferBytes + Math.max(0, this.texLoader.metrics.totalTransferBytes - bytesBefore);
+        this.warmLightingReady = true;
+        if (this.desiredLampOn) {
+          this.lampTarget = 1.0;
+          if (this.snapWarmOnReady) {
+            this.lampMix = 1.0;
+            this.eyeAdaptation = 0.0;
+            this.snapWarmOnReady = false;
+            this.updateLightingRig(0);
+          }
+        }
+        this.deckFrameReady = false;
+        this.wakeActivity();
+      })
+      .catch(() => {
+        this.warmLightingPromise = null;
+      });
+    return this.warmLightingPromise;
+  }
+
+  private refreshCanvasesForFonts(): void {
+    this.redrawStickyNote();
+    this.redrawFolioSheet();
+    if (this.journalPageMat) {
+      this.journalPageMat.map?.dispose();
+      this.journalPageMat.map = createJournalSpreadTexture(this.currentSpread);
+      this.journalPageMat.needsUpdate = true;
+    }
+    if (this.tomorrowWaybillMat) {
+      this.tomorrowWaybillMat.map?.dispose();
+      this.tomorrowWaybillMat.map = createTomorrowWaybillTexture(isTomorrowSignedToday());
+      this.tomorrowWaybillMat.needsUpdate = true;
+    }
+    this.updateVinylLabelVisual();
+    this.updateClockVisuals(true);
+    this.wakeActivity();
   }
 
   // Compiling alone leaves the first buffer uploads and draw setup for the
@@ -1170,6 +1270,7 @@ export class StudySceneEngine {
     mesh: THREE.Mesh,
     uniforms: CyclesLightmapUniforms,
     atlasTag: 'room' | 'hero',
+    fadeAlpha?: { value: number },
   ): void {
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const hasUv1 = Boolean(mesh.geometry.attributes.uv1);
@@ -1307,6 +1408,7 @@ export class StudySceneEngine {
       injectCyclesDualLightmap(rawMat, uniforms, {
         atlasTag,
         bakeGainMul: mName.includes('KeyboardBlackberryPink') ? 1.12 : 1.0,
+        fadeAlpha,
         isDeskShade,
         isCopperShade,
         isFloorShade,
@@ -1331,15 +1433,21 @@ export class StudySceneEngine {
       if (child instanceof THREE.Mesh) {
         // Clone materials on FloorLamp_L_* & FloorLamp_R_* BEFORE atlas injection so Felix-style proximity fade
         // NEVER affects shared brass/plaster materials elsewhere in the room!
+        let lampFade: { value: number } | undefined;
         if (child.name.startsWith('FloorLamp_L_') || child.name.startsWith('FloorLamp_R_')) {
           child.material = Array.isArray(child.material)
             ? child.material.map((m) => m.clone())
             : child.material.clone();
-          if (child.name.startsWith('FloorLamp_L_')) this.floorLampLParts.push(child);
-          else this.floorLampRParts.push(child);
+          if (child.name.startsWith('FloorLamp_L_')) {
+            this.floorLampLParts.push(child);
+            lampFade = this.floorLampLFade;
+          } else {
+            this.floorLampRParts.push(child);
+            lampFade = this.floorLampRFade;
+          }
         }
 
-        this.applyAtlasMaterial(child, this.roomCyclesUniforms, 'room');
+        this.applyAtlasMaterial(child, this.roomCyclesUniforms, 'room', lampFade);
         if (child.name === 'Taped_Reverie_Paper') {
           reveriePosterObj = child;
         }
@@ -2895,7 +3003,7 @@ export class StudySceneEngine {
     this.camGoalFov = goal.fov;
     this.configureFlightTrajectory(this.camStartPos, this.camGoalPos, this.camStartDir, this.camGoalDir, prevStation, 'overview');
     this.camFlightT = 0.0;
-    this.camFlightDur = this.reducedMotion ? 0.01 : 0.82;
+    this.camFlightDur = this.reducedMotion ? 0.01 : this.computeFlightDuration(false);
 
     this.unlockMonitor();
     this.callbacks.onStationChange('overview');
@@ -2928,32 +3036,28 @@ export class StudySceneEngine {
     const baseYaw = Math.atan2(-baseDir.x, -baseDir.z);
     const basePitch = Math.asin(THREE.MathUtils.clamp(baseDir.y, -0.95, 0.95));
 
-    // Anti-vertigo C-infinity circular swivel around seated pivot:
-    // ZERO sign kink at yaw=0, ZERO V-shaped Z-surge, ZERO FOV dolly-zoom warping!
+    // Grounded seated head-turn: calm natural swivel with minimal near-field parallax shear.
     const sideLift = 1.0 - Math.cos(yaw);
-    const anchorPos = new THREE.Vector3(
-      basePos.x + Math.sin(yaw) * 0.48 + pan.x,
-      basePos.y + sideLift * 0.06 + pan.y,
-      basePos.z - sideLift * 0.42,
+    const anchorPos = this._tmpVecA.set(
+      basePos.x + Math.sin(yaw) * 0.12 + pan.x,
+      basePos.y + sideLift * 0.018 + pan.y,
+      basePos.z - sideLift * 0.10,
     );
 
     const lookYaw = baseYaw + yaw;
-    // Gently raise gaze ~3 deg when turning away from desk toward tall wall gallery (C-infinity smooth!)
-    const lookPitch = THREE.MathUtils.clamp(basePitch + pitch + sideLift * 0.065, -0.46, 0.38);
+    const lookPitch = THREE.MathUtils.clamp(basePitch + pitch + sideLift * 0.020, -0.46, 0.38);
     const cosP = Math.cos(lookPitch);
-    const lookDir = new THREE.Vector3(-Math.sin(lookYaw) * cosP, Math.sin(lookPitch), -Math.cos(lookYaw) * cosP);
+    const lookDir = this._tmpVecB.set(-Math.sin(lookYaw) * cosP, Math.sin(lookPitch), -Math.cos(lookYaw) * cosP);
 
     const dollyShift = (1.0 - zoom) * 1.05;
     const finalPos = anchorPos.addScaledVector(lookDir, dollyShift);
-    // Gentle forward clearance when tilting down toward desk (reduced from dizzying 44cm lunge to calm 12cm!)
     const centerWeight = Math.max(0, Math.cos(yaw));
     const deskLean = THREE.MathUtils.smoothstep(-pitch, 0.06, 0.34) * centerWeight;
-    finalPos.z -= deskLean * 0.12;
-    finalPos.y += deskLean * 0.03;
+    finalPos.z -= deskLean * 0.02;
     finalPos.x = THREE.MathUtils.clamp(finalPos.x, -1.86, 1.84);
     finalPos.y = THREE.MathUtils.clamp(finalPos.y, 0.08, 1.72);
     finalPos.z = THREE.MathUtils.clamp(finalPos.z, -0.52, 2.24);
-    const lookTarget = finalPos.clone().addScaledVector(lookDir, 2.1);
+    const lookTarget = this._tmpVecC.copy(finalPos).addScaledVector(lookDir, 2.1);
     // Strictly constant FOV across horizontal/vertical mouse look (eliminates Hitchcock vertigo!)
     const fov = this.computeAdaptiveFov(CAMERA_PRESETS.overview.fov);
     return { pos: finalPos, target: lookTarget, fov };
@@ -3002,13 +3106,20 @@ export class StudySceneEngine {
         this.camArcMid.z = Math.max(this.camArcMid.z, 1.08);
         this.camArcMid.y = Math.max(this.camArcMid.y + 0.08, 0.08);
       } else {
-        this.camArcMid.z = Math.min(2.15, this.camArcMid.z + 0.18);
-        this.camArcMid.y += 0.04;
+        this.camArcMid.z = Math.min(2.15, this.camArcMid.z + 0.08);
+        this.camArcMid.y += 0.02;
       }
       this.camHasArc = true;
     } else {
       this.camHasArc = false;
     }
+  }
+
+  private computeFlightDuration(cabinetSlide: boolean): number {
+    if (cabinetSlide) return 0.54;
+    const yawSpan = Math.abs(this.camGoalYaw - this.camStartYaw);
+    const dist = this.camStartPos.distanceTo(this.camGoalPos);
+    return THREE.MathUtils.clamp(0.56 + yawSpan * 0.24 + dist * 0.12, 0.62, 1.05);
   }
 
   private flyToStation(next: StationId, duration: number, prevStation: StationId = this.station): void {
@@ -3022,7 +3133,7 @@ export class StudySceneEngine {
     if (next === 'bib' || next === 'runners') {
       const i = this.cabinetColumn;
       const item = next === 'bib' ? this.cabinet!.cards[i] : this.shoeNodes[i * 2 + Number(this.rearShoe)].node;
-      const z = item.getWorldPosition(new THREE.Vector3()).z;
+      const z = item.getWorldPosition(this._tmpVecA).z;
       this.camGoalPos.z += z - preset.target.z;
       this.camGoalTarget.z = z;
       if (next === 'runners' && this.rearShoe) {
@@ -3035,7 +3146,8 @@ export class StudySceneEngine {
     this.camGoalFov = this.computeAdaptiveFov(preset.fov);
     this.configureFlightTrajectory(this.camStartPos, this.camGoalPos, this.camStartDir, this.camGoalDir, prevStation, next);
     this.camFlightT = 0.0;
-    this.camFlightDur = Math.max(0.01, duration);
+    const cabinetSlide = (next === 'runners' || next === 'bib') && (prevStation === 'runners' || prevStation === 'bib');
+    this.camFlightDur = this.reducedMotion ? 0.01 : Math.max(0.01, duration > 0 ? this.computeFlightDuration(cabinetSlide) : 0.01);
     if (next !== 'monitor') this.unlockMonitor();
   }
 
@@ -3217,14 +3329,33 @@ export class StudySceneEngine {
 
   public toggleLamp(): boolean {
     this.cancelWalkieTalkieShow();
-    this.lampTarget = this.lampTarget > 0.5 ? 0.0 : 1.0;
+    const next = !this.desiredLampOn;
+    this.desiredLampOn = next;
+    if (next) {
+      if (this.warmLightingReady) {
+        this.lampTarget = 1.0;
+      } else {
+        this.snapWarmOnReady = false;
+        void this.ensureWarmLighting();
+      }
+    } else {
+      this.snapWarmOnReady = false;
+      this.lampTarget = 0.0;
+    }
     this.wakeActivity();
-    this.callbacks.onInteractionEvent({ type: 'lamp-toggle', payload: this.lampTarget > 0.5 });
-    return this.lampTarget > 0.5;
+    this.callbacks.onInteractionEvent({ type: 'lamp-toggle', payload: next });
+    return next;
   }
 
   public async setLamp(on: boolean): Promise<void> {
     this.deckFrameReady = false;
+    this.desiredLampOn = on;
+    if (on && !this.warmLightingReady) {
+      this.snapWarmOnReady = true;
+      await this.ensureWarmLighting();
+      return;
+    }
+    this.snapWarmOnReady = false;
     this.lampTarget = on ? 1.0 : 0.0;
     this.lampMix = this.lampTarget;
     this.eyeAdaptation = on ? 0.0 : 0.85;
@@ -3633,9 +3764,26 @@ export class StudySceneEngine {
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerCancel);
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('scroll', this.refreshCanvasRect, { passive: true });
     el.addEventListener('webglcontextlost', this.onContextLost);
     el.addEventListener('webglcontextrestored', this.onContextRestored);
     document.addEventListener('visibilitychange', this.resetFrameClock);
+  }
+
+  private refreshCanvasRect = (): void => {
+    this.canvasRect = this.renderer.domElement.getBoundingClientRect();
+  };
+
+  private applyPixelRatio(nextDpr: number): void {
+    const clamped = Math.min(this.maxDpr, Math.max(1.0, nextDpr));
+    if (Math.abs(clamped - this.currentDpr) < 0.01) return;
+    this.currentDpr = clamped;
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.renderer.setPixelRatio(clamped);
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.refreshCanvasRect();
   }
 
   private onContextLost = (e: Event): void => {
@@ -3698,7 +3846,11 @@ export class StudySceneEngine {
   };
 
   private updatePointer(e: PointerEvent): void {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    let rect = this.canvasRect;
+    if (!rect || rect.width === 0 || rect.height === 0) {
+      rect = this.renderer.domElement.getBoundingClientRect();
+      this.canvasRect = rect;
+    }
     this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.pointerClient.x = e.clientX;
@@ -3744,8 +3896,8 @@ export class StudySceneEngine {
       const minYaw = this.station === 'overview' ? -1.34 : -yawLimit;
       const maxYaw = this.station === 'overview' ? 1.42 : yawLimit;
       const maxPitch = this.station === 'overview' ? 0.32 : 0.22;
-      const yawScale = this.station === 'overview' ? 2.55 / vw : 1.40 / vw;
-      const pitchScale = this.station === 'overview' ? 1.05 / vh : 0.92 / vh;
+      const yawScale = this.station === 'overview' ? 1.85 / vw : 1.25 / vw;
+      const pitchScale = this.station === 'overview' ? 0.82 / vh : 0.78 / vh;
       this.targetOrbitYaw = THREE.MathUtils.clamp(this.targetOrbitYaw + dx * yawScale, minYaw, maxYaw);
       this.targetOrbitPitch = THREE.MathUtils.clamp(this.targetOrbitPitch + dy * pitchScale, -maxPitch, maxPitch);
       return;
@@ -3886,6 +4038,7 @@ export class StudySceneEngine {
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
     this.livingWindow?.resize(w, h);
+    this.refreshCanvasRect();
 
     const drawBuf = new THREE.Vector2();
     this.renderer.getDrawingBufferSize(drawBuf);
@@ -4467,19 +4620,19 @@ export class StudySceneEngine {
       const ease = t * t * t * (t * (t * 6 - 15) + 10);
       if (this.camHasArc) {
         const inv = 1 - ease;
-        finalPos = new THREE.Vector3(
+        finalPos = this._tmpVecA.set(
           inv * inv * this.camStartPos.x + 2 * inv * ease * this.camArcMid.x + ease * ease * this.camGoalPos.x,
           inv * inv * this.camStartPos.y + 2 * inv * ease * this.camArcMid.y + ease * ease * this.camGoalPos.y,
           inv * inv * this.camStartPos.z + 2 * inv * ease * this.camArcMid.z + ease * ease * this.camGoalPos.z,
         );
       } else {
-        finalPos = new THREE.Vector3().lerpVectors(this.camStartPos, this.camGoalPos, ease);
+        finalPos = this._tmpVecA.lerpVectors(this.camStartPos, this.camGoalPos, ease);
       }
       const curYaw = THREE.MathUtils.lerp(this.camStartYaw, this.camGoalYaw, ease);
       const curPitch = THREE.MathUtils.lerp(this.camStartPitch, this.camGoalPitch, ease);
       const cosP = Math.cos(curPitch);
-      const lookDir = new THREE.Vector3(Math.sin(curYaw) * cosP, Math.sin(curPitch), -Math.cos(curYaw) * cosP);
-      lookTarget = finalPos.clone().addScaledVector(lookDir, 2.0);
+      const lookDir = this._tmpVecB.set(Math.sin(curYaw) * cosP, Math.sin(curPitch), -Math.cos(curYaw) * cosP);
+      lookTarget = this._tmpVecC.copy(finalPos).addScaledVector(lookDir, 2.0);
       this.camPos.copy(finalPos);
       this.camTarget.copy(this.camGoalTarget);
       this.camera.fov = THREE.MathUtils.lerp(this.camStartFov, this.camGoalFov, ease);
@@ -4498,37 +4651,20 @@ export class StudySceneEngine {
         }
       }
     } else {
-      const lookLambda = this.isDragging || this.isPanning ? 15.0 : 11.5;
+      const lookLambda = this.isDragging || this.isPanning ? 22.0 : 16.0;
       this.orbitYaw = THREE.MathUtils.damp(this.orbitYaw, this.targetOrbitYaw, lookLambda, dt);
       this.orbitPitch = THREE.MathUtils.damp(this.orbitPitch, this.targetOrbitPitch, lookLambda, dt);
       this.panOffset.x = THREE.MathUtils.damp(this.panOffset.x, this.targetPanOffset.x, lookLambda, dt);
       this.panOffset.y = THREE.MathUtils.damp(this.panOffset.y, this.targetPanOffset.y, lookLambda, dt);
-      this.zoomFactor = THREE.MathUtils.damp(this.zoomFactor, this.targetZoomFactor, 11.0, dt);
+      this.zoomFactor = THREE.MathUtils.damp(this.zoomFactor, this.targetZoomFactor, 16.0, dt);
 
-      const userMoving =
-        this.isDragging ||
-        this.isPanning ||
-        Math.abs(this.orbitYaw - this.targetOrbitYaw) +
-          Math.abs(this.orbitPitch - this.targetOrbitPitch) +
-          Math.abs(this.zoomFactor - this.targetZoomFactor) > 0.002;
-      const targetBreath = userMoving || idleSec < 1.2 ? 0.0 : 1.0;
-      this.breathWeight = THREE.MathUtils.damp(this.breathWeight, targetBreath, userMoving ? 10.0 : 1.8, dt);
-
-      const breathAmp =
-        this.reducedMotion || this.station === 'monitor' || this.station === 'turntable' || ARTWORK_INSPECT_STATIONS.has(this.station)
-          ? 0
-          : this.station === 'overview'
-            ? this.breathWeight
-            : 0.14 * this.breathWeight;
-      const breathX = Math.sin(this.elapsed * 0.34) * 0.0014 * breathAmp;
-      const breathY = Math.cos(this.elapsed * 0.46) * 0.0010 * breathAmp;
+      // Zero passive breathing / idle wobble so the camera stays rock-steady when the hand stops.
+      this.breathWeight = 0.0;
 
       if (!this.entryComplete) {
         const still = this.reducedMotion;
-        finalPos = (still ? CAMERA_PRESETS.overview.pos : THRESHOLD_ENTRY_POS).clone();
-        finalPos.x += breathX;
-        finalPos.y += breathY;
-        lookTarget = (still ? CAMERA_PRESETS.overview.target : THRESHOLD_ENTRY_TARGET).clone();
+        finalPos = this._tmpVecA.copy(still ? CAMERA_PRESETS.overview.pos : THRESHOLD_ENTRY_POS);
+        lookTarget = this._tmpVecC.copy(still ? CAMERA_PRESETS.overview.target : THRESHOLD_ENTRY_TARGET);
         const thFov = this.computeAdaptiveFov(CAMERA_PRESETS.overview.fov);
         if (Math.abs(this.camera.fov - thFov) > 0.05) {
           this.camera.fov = thFov;
@@ -4537,27 +4673,18 @@ export class StudySceneEngine {
       } else if (this.station === 'overview') {
         const pose = this.computeOverviewCameraPose(this.orbitYaw, this.orbitPitch, this.zoomFactor, this.panOffset);
         finalPos = pose.pos;
-        finalPos.x += breathX;
-        finalPos.y += breathY;
         lookTarget = pose.target;
         if (this.seating) {
           this.camFlightT = Math.min(1, this.camFlightT + dt / this.camFlightDur);
           const t = this.camFlightT;
           const ease = t * t * (3 - 2 * t);
-          const arc = Math.sin(Math.PI * ease);
-          const gaze = lookTarget.clone().sub(pose.pos).normalize();
-          // Carry the viewer's pan/turn even during the first few frames.
-          finalPos.addScaledVector(THRESHOLD_ENTRY_POS.clone().sub(CAMERA_PRESETS.overview.pos), 1 - ease);
-          finalPos.x -= arc * 0.043;
-          finalPos.y += arc * 0.018;
-          const base = CAMERA_PRESETS.overview.target.clone().sub(CAMERA_PRESETS.overview.pos);
-          base.x -= breathX;
-          base.y -= breathY;
-          base.normalize();
-          gaze.addScaledVector(this.camStartDir.clone().sub(base), 1 - ease);
-          gaze.y -= arc * 0.024;
-          gaze.x -= arc * 0.021;
-          lookTarget = finalPos.clone().addScaledVector(gaze, 2.1);
+          const gaze = this._tmpVecB.copy(lookTarget).sub(pose.pos).normalize();
+          const entryDelta = this._tmpVecD.copy(THRESHOLD_ENTRY_POS).sub(CAMERA_PRESETS.overview.pos);
+          // Calm straight dolly-in from threshold without lateral S-curve sway.
+          finalPos.addScaledVector(entryDelta, 1 - ease);
+          const base = this._tmpVecD.copy(CAMERA_PRESETS.overview.target).sub(CAMERA_PRESETS.overview.pos).normalize();
+          gaze.addScaledVector(this._tmpVecD.copy(this.camStartDir).sub(base), 1 - ease);
+          lookTarget = this._tmpVecC.copy(finalPos).addScaledVector(gaze, 2.1);
           this.seating = t < 1;
         }
         const fov = this.composeRadioShot(finalPos, lookTarget, pose.fov, dt);
@@ -4567,9 +4694,9 @@ export class StudySceneEngine {
         }
       } else {
         const preset = CAMERA_PRESETS[this.station];
-        const offset = this.camPos.clone().sub(this.camTarget).multiplyScalar(this.zoomFactor);
+        const offset = this._tmpVecB.copy(this.camPos).sub(this.camTarget).multiplyScalar(this.zoomFactor);
         if (Math.abs(this.orbitYaw) + Math.abs(this.orbitPitch) > 0.0001) {
-          const sph = new THREE.Spherical().setFromVector3(offset);
+          const sph = this._tmpSph.setFromVector3(offset);
           const basePhi = sph.phi;
           const minPhi = Math.max(0.14, basePhi - 0.34);
           const maxPhi = Math.min(1.86, basePhi + 0.34);
@@ -4577,27 +4704,14 @@ export class StudySceneEngine {
           sph.phi = THREE.MathUtils.clamp(sph.phi - this.orbitPitch, minPhi, maxPhi);
           offset.setFromSpherical(sph);
         }
-        finalPos = this.camTarget.clone().add(offset);
-        finalPos.x += breathX;
-        finalPos.y += breathY;
+        finalPos = this._tmpVecA.copy(this.camTarget).add(offset);
         const minY = Math.max(-0.70, Math.min(0.04, preset.pos.y - 0.14));
         finalPos.x = THREE.MathUtils.clamp(finalPos.x, -1.94, 1.90);
         finalPos.y = THREE.MathUtils.clamp(finalPos.y, minY, 1.78);
         finalPos.z = THREE.MathUtils.clamp(finalPos.z, -0.58, 2.28);
 
-        lookTarget = this.camTarget.clone();
-        const winTargetX = this.station === 'window' && !this.isDragging && !this.reducedMotion
-          ? THREE.MathUtils.clamp(this.pointerNDC.x * 0.14, -0.16, 0.16)
-          : 0;
-        const winTargetY = this.station === 'window' && !this.isDragging && !this.reducedMotion
-          ? THREE.MathUtils.clamp(this.pointerNDC.y * 0.09, -0.10, 0.10)
-          : 0;
-        this.windowLookOffset.x = THREE.MathUtils.damp(this.windowLookOffset.x, winTargetX, 5.5, dt);
-        this.windowLookOffset.y = THREE.MathUtils.damp(this.windowLookOffset.y, winTargetY, 5.5, dt);
-        if (this.station === 'window') {
-          lookTarget.x += this.windowLookOffset.x;
-          lookTarget.y += this.windowLookOffset.y;
-        }
+        lookTarget = this._tmpVecC.copy(this.camTarget);
+        this.windowLookOffset.set(0, 0);
       }
     }
 
@@ -4652,39 +4766,29 @@ export class StudySceneEngine {
     }
 
     // Project the spindle into listener space so the record stays on the desk as we turn.
+    this._camFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     if (now - this.lastSpatialEmit >= 65) {
       this.lastSpatialEmit = now;
-      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      const camYaw = Math.atan2(-fwd.x, -fwd.z);
-      const deck = fwd.copy(CAMERA_PRESETS.turntable.target).applyMatrix4(this.camera.matrixWorldInverse).normalize();
+      const camYaw = Math.atan2(-this._camFwd.x, -this._camFwd.z);
+      const deck = this._tmpVecD.copy(CAMERA_PRESETS.turntable.target).applyMatrix4(this.camera.matrixWorldInverse).normalize();
       this.callbacks.onSpatialCamera?.(camYaw, this.station, deck.x);
     }
 
-    // V13 Q4-A: Felix-style smooth auto-fade for obstructing standing floor lamps when inspecting posters, pinboard, or wall clock!
+    // Zero-recompile smooth Bayer dither fade for obstructing floor lamps!
     const targetLampL = this.station === 'poster-gta6' || this.station === 'pinboard' ? 0.0 : 1.0;
     const targetLampR = this.station === 'wall-clock' ? 0.0 : 1.0;
     this.floorLampLAlpha = THREE.MathUtils.damp(this.floorLampLAlpha, targetLampL, 9.0, dt);
     this.floorLampRAlpha = THREE.MathUtils.damp(this.floorLampRAlpha, targetLampR, 9.0, dt);
-    const applyLampFade = (parts: THREE.Mesh[], alpha: number) => {
-      const vis = alpha > 0.03;
-      for (const mesh of parts) {
-        mesh.visible = vis;
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const m of mats) {
-          if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshPhysicalMaterial) {
-            const needTrans = alpha < 0.99;
-            if (m.transparent !== needTrans) {
-              m.transparent = needTrans;
-              m.depthWrite = !needTrans;
-              m.needsUpdate = true;
-            }
-            m.opacity = alpha;
-          }
-        }
-      }
-    };
-    if (this.floorLampLParts.length > 0) applyLampFade(this.floorLampLParts, this.floorLampLAlpha);
-    if (this.floorLampRParts.length > 0) applyLampFade(this.floorLampRParts, this.floorLampRAlpha);
+    this.floorLampLFade.value = this.floorLampLAlpha;
+    this.floorLampRFade.value = this.floorLampRAlpha;
+    if (this.floorLampLParts.length > 0) {
+      const visL = this.floorLampLAlpha > 0.03;
+      for (const mesh of this.floorLampLParts) mesh.visible = visL;
+    }
+    if (this.floorLampRParts.length > 0) {
+      const visR = this.floorLampRAlpha > 0.03;
+      for (const mesh of this.floorLampRParts) mesh.visible = visR;
+    }
 
     // Reuse the composer's HDR colour attachment for a stationary close-up.
     // Draw the complete room once after any move or lighting change.
@@ -4703,16 +4807,12 @@ export class StudySceneEngine {
     this.deckFrameReady = lockedDeck;
 
     if (this.livingWindow && !redrawCentre) {
-      const pX = THREE.MathUtils.clamp(
-        finalPos.x * 0.55 + (this.station === 'window' ? this.pointerNDC.x * 0.35 : 0),
-        -1.0,
-        1.0,
-      );
-      const pY = THREE.MathUtils.clamp(
-        (finalPos.y - 0.55) * 0.55 + (this.station === 'window' ? this.pointerNDC.y * 0.25 : 0),
-        -1.0,
-        1.0,
-      );
+      const pX = THREE.MathUtils.clamp(finalPos.x * 0.55, -1.0, 1.0);
+      const pY = THREE.MathUtils.clamp((finalPos.y - 0.55) * 0.55, -1.0, 1.0);
+      const windowVisible =
+        !this.monitorDomLocked &&
+        this._camFwd.z <= 0.45 &&
+        !WINDOW_HIDDEN_STATIONS.has(this.station);
       this.livingWindow.update(
         this.renderer,
         this.camera,
@@ -4723,6 +4823,8 @@ export class StudySceneEngine {
         pX,
         pY,
         this.reducedMotion,
+        windowVisible,
+        this.station === 'window',
       );
     }
 
@@ -5033,8 +5135,8 @@ export class StudySceneEngine {
     if (showWorn && this.glassesWornRig && this.glassesLensMat) {
       const wornT = THREE.MathUtils.clamp((this.glassesAnimT - 0.14) / 0.86, 0.0, 1.0);
       const wornEase = 1 - Math.pow(1 - wornT, 3);
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-      const down = new THREE.Vector3(0, -1, 0).applyQuaternion(this.camera.quaternion);
+      const forward = this._camFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      const down = this._camDown.set(0, -1, 0).applyQuaternion(this.camera.quaternion);
       // Brisk vertical lift from cleanly below bottom viewport edge into exact optical eye-relief!
       const dist = THREE.MathUtils.lerp(0.168, 0.132, wornEase);
       const dropY = THREE.MathUtils.lerp(0.118, -0.002, wornEase);
@@ -5045,16 +5147,15 @@ export class StudySceneEngine {
       this.glassesWornRig.quaternion.copy(this.camera.quaternion);
       this.glassesWornRig.visible = true;
 
-      const sizeVec = new THREE.Vector2();
-      this.renderer.getDrawingBufferSize(sizeVec);
+      this.renderer.getDrawingBufferSize(this._drawBuf);
       if (
-        this.glassesCopyTex.image.width !== Math.round(sizeVec.x) ||
-        this.glassesCopyTex.image.height !== Math.round(sizeVec.y)
+        this.glassesCopyTex.image.width !== Math.round(this._drawBuf.x) ||
+        this.glassesCopyTex.image.height !== Math.round(this._drawBuf.y)
       ) {
         this.glassesCopyTex.dispose();
         this.glassesCopyTex = new THREE.FramebufferTexture(
-          Math.max(1, Math.round(sizeVec.x)),
-          Math.max(1, Math.round(sizeVec.y)),
+          Math.max(1, Math.round(this._drawBuf.x)),
+          Math.max(1, Math.round(this._drawBuf.y)),
         );
         this.glassesCopyTex.minFilter = THREE.LinearFilter;
         this.glassesCopyTex.magFilter = THREE.LinearFilter;
@@ -5062,7 +5163,7 @@ export class StudySceneEngine {
       }
       this.renderer.copyFramebufferToTexture(this.glassesCopyTex);
 
-      this.glassesLensMat.uniforms.uResolution.value.copy(sizeVec);
+      this.glassesLensMat.uniforms.uResolution.value.copy(this._drawBuf);
       this.glassesLensMat.uniforms.uMix.value = Math.min(1.0, wornEase * 1.08);
 
       this.renderer.clearDepth();
@@ -5071,13 +5172,46 @@ export class StudySceneEngine {
       this.glassesWornRig.visible = false;
     }
 
+    // Smooth adaptive DPR scaler: prioritize steady 60 FPS during active motion.
+    if (this.entryComplete && !this.idlePacing && !document.hidden) {
+      this.activeFrameCount += 1;
+      const frameMs = frameSeconds * 1000;
+      if (frameMs > 0 && frameMs < 200) {
+        this.activeFrameEma = this.activeFrameEma * 0.88 + frameMs * 0.12;
+      }
+      if (this.activeFrameCount > 20) {
+        const tiers = DPR_TIERS.filter((t) => t <= this.maxDpr + 0.001);
+        const curIdx = tiers.findIndex((t) => Math.abs(t - this.currentDpr) < 0.05);
+        if (this.activeFrameEma > 19.5) {
+          this.slowFrameStreak += 1;
+          this.fastFrameStreak = 0;
+          if (this.slowFrameStreak >= 24 && curIdx >= 0 && curIdx < tiers.length - 1 && now - this.lastDprChangeMs > 2500) {
+            this.lastDprChangeMs = now;
+            this.slowFrameStreak = 0;
+            this.applyPixelRatio(tiers[curIdx + 1]);
+          }
+        } else if (this.activeFrameEma < 11.5) {
+          this.fastFrameStreak += 1;
+          this.slowFrameStreak = 0;
+          if (this.fastFrameStreak >= 90 && curIdx > 0 && now - this.lastDprChangeMs > 6000) {
+            this.lastDprChangeMs = now;
+            this.fastFrameStreak = 0;
+            this.applyPixelRatio(tiers[curIdx - 1]);
+          }
+        } else {
+          this.slowFrameStreak = 0;
+          this.fastFrameStreak = 0;
+        }
+      }
+    }
+
     this.frameCounter += 1;
     if (now - this.fpsSampleTime >= 500) {
       this.measuredFps = (this.frameCounter * 1000) / (now - this.fpsSampleTime);
       this.frameCounter = 0;
       this.fpsSampleTime = now;
     }
-    if (now - this.lastTelemetryEmit >= 400) {
+    if (import.meta.env.DEV && now - this.lastTelemetryEmit >= 400) {
       this.lastTelemetryEmit = now;
       this.emitTelemetryNow();
     }
@@ -5094,6 +5228,7 @@ export class StudySceneEngine {
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerCancel);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('scroll', this.refreshCanvasRect);
     el.removeEventListener('webglcontextlost', this.onContextLost);
     el.removeEventListener('webglcontextrestored', this.onContextRestored);
     document.removeEventListener('visibilitychange', this.resetFrameClock);
@@ -5113,8 +5248,12 @@ export class StudySceneEngine {
     this.runners.dispose();
     this.cabinet?.dispose();
     this.glassesCopyTex?.dispose();
-    this.warmEnv?.dispose();
+    if (this.warmEnv && this.warmEnv !== this.coldEnv) this.warmEnv.dispose();
     this.coldEnv?.dispose();
+    this.lmRoomCold?.dispose();
+    this.lmHeroCold?.dispose();
+    this.lmRoomWarm?.dispose();
+    this.lmHeroWarm?.dispose();
     this.composer.dispose();
     this.renderer.dispose();
     if (el.parentElement === this.container) {

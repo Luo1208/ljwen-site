@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { buildSync } from 'esbuild';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import vinyl from './public/audio/vinyl/tracks.json';
@@ -187,7 +187,11 @@ function staticRouteStubsPlugin(): Plugin {
         for (const name of readdirSync(modelsDir)) {
           if (!name.endsWith('.glb')) continue;
           const src = join(modelsDir, name);
-          writeFileSync(`${src}.gz`, gzipSync(readFileSync(src), { level: 9 }));
+          const gzPath = `${src}.gz`;
+          const srcStat = statSync(src);
+          writeFileSync(gzPath, gzipSync(readFileSync(src), { level: 9 }));
+          // Preserve source GLB timestamps so rebuilds do not bust unchanged .glb.gz cache validators.
+          utimesSync(gzPath, srcStat.atime, srcStat.mtime);
         }
       }
 

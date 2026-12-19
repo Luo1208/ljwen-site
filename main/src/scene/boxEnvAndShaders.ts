@@ -93,7 +93,11 @@ export async function loadCyclesHDRItoPMREM(
 }
 
 // r187 PMREMs are prefiltered cubemaps. Sample both only while the lamp changes.
-export function blendStudyReflections(scene: THREE.Scene, warm: THREE.Texture, lamp: { value: number }) {
+export function blendStudyReflections(
+  scene: THREE.Scene,
+  warmUniform: { value: THREE.Texture },
+  lamp: { value: number },
+) {
   const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment;
   if (!chunk.includes('textureLod( envMap,')) throw new Error('Unexpected PMREM shader');
   const mixed = `
@@ -117,7 +121,7 @@ export function blendStudyReflections(scene: THREE.Scene, warm: THREE.Texture, l
       mat.customProgramCacheKey = () => `${key}:study-probes`;
       mat.onBeforeCompile = (shader, renderer) => {
         original.call(mat, shader, renderer);
-        shader.uniforms.uWarmProbe = { value: warm };
+        shader.uniforms.uWarmProbe = warmUniform;
         shader.uniforms.uReflectionMix = lamp;
         shader.fragmentShader = shader.fragmentShader.replace('#include <envmap_physical_pars_fragment>', mixed);
       };
@@ -140,6 +144,7 @@ export function injectCyclesDualLightmap(
   opts: {
     atlasTag?: string;
     bakeGainMul?: number;
+    fadeAlpha?: { value: number };
     isDeskShade?: boolean;
     isCopperShade?: boolean;
     isFloorShade?: boolean;
@@ -153,22 +158,29 @@ export function injectCyclesDualLightmap(
     isFeltPad?: boolean;
   } = {},
 ): void {
-  const tag = opts.atlasTag ?? 'room';
   const gainMul = opts.bakeGainMul ?? 1.0;
-  const isDeskShade = opts.isDeskShade ? 1.0 : 0.0;
-  const isCopperShade = opts.isCopperShade ? 1.0 : 0.0;
-  const isFloorShade = opts.isFloorShade ? 1.0 : 0.0;
-  const isCabLed = opts.isCabLed ? 1.0 : 0.0;
-  const isFoilPoster = opts.isFoilPoster ? 1.0 : 0.0;
-  const isCatFur = opts.isCatFur ? 1.0 : 0.0;
-  const isGoldTrophy = opts.isGoldTrophy ? 1.0 : 0.0;
-  const isEngravedGoldDecal = opts.isEngravedGoldDecal ? 1.0 : 0.0;
-  const isMateVirola = opts.isMateVirola ? 1.0 : 0.0;
-  const isPaper = opts.isPaper ? 1.0 : 0.0;
-  const isFeltPad = opts.isFeltPad ? 1.0 : 0.0;
+  const fadeAlpha = opts.fadeAlpha ?? { value: 1.0 };
+  const flags0 = new THREE.Vector4(
+    opts.isDeskShade ? 1.0 : 0.0,
+    opts.isCopperShade ? 1.0 : 0.0,
+    opts.isFloorShade ? 1.0 : 0.0,
+    opts.isCabLed ? 1.0 : 0.0,
+  );
+  const flags1 = new THREE.Vector4(
+    opts.isFoilPoster ? 1.0 : 0.0,
+    opts.isCatFur ? 1.0 : 0.0,
+    opts.isGoldTrophy ? 1.0 : 0.0,
+    opts.isEngravedGoldDecal ? 1.0 : 0.0,
+  );
+  const flags2 = new THREE.Vector4(
+    opts.isMateVirola ? 1.0 : 0.0,
+    opts.isPaper ? 1.0 : 0.0,
+    opts.isFeltPad ? 1.0 : 0.0,
+    0.0,
+  );
 
-  mat.customProgramCacheKey = () =>
-    `ljwen_v15a_lm_${tag}_${gainMul.toFixed(2)}_${isDeskShade}_${isCopperShade}_${isFloorShade}_${isCabLed}_${isFoilPoster}_${isCatFur}_${isGoldTrophy}_${isEngravedGoldDecal}_${isMateVirola}_${isPaper}_${isFeltPad}`;
+  // One shared program key across all Cycles-baked materials (flags/gains are uniforms).
+  mat.customProgramCacheKey = () => 'ljwen_v15a_lm';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uLmWarm = uniforms.uLmWarm;
@@ -180,6 +192,11 @@ export function injectCyclesDualLightmap(
     shader.uniforms.uLampMix = uniforms.uLampMix;
     shader.uniforms.uBakeGain = uniforms.uBakeGain;
     shader.uniforms.uSpecOccStrength = uniforms.uSpecOccStrength;
+    shader.uniforms.uGainMul = { value: gainMul };
+    shader.uniforms.uFadeAlpha = fadeAlpha;
+    shader.uniforms.uLmFlags0 = { value: flags0 };
+    shader.uniforms.uLmFlags1 = { value: flags1 };
+    shader.uniforms.uLmFlags2 = { value: flags2 };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -226,12 +243,28 @@ export function injectCyclesDualLightmap(
         uniform sampler2D uLmCold;
         uniform float uLampMix;
         uniform float uBakeGain;
-        uniform float uSpecOccStrength;`,
+        uniform float uSpecOccStrength;
+        uniform float uGainMul;
+        uniform float uFadeAlpha;
+        uniform vec4 uLmFlags0;
+        uniform vec4 uLmFlags1;
+        uniform vec4 uLmFlags2;`,
       )
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        if (${isEngravedGoldDecal.toFixed(1)} > 0.5) {
+        if (uFadeAlpha < 0.995) {
+          ivec2 bp = ivec2(mod(gl_FragCoord.xy, 4.0));
+          int bIdx = bp.y * 4 + bp.x;
+          float bayer = float(
+            bIdx == 0 ? 0 : bIdx == 1 ? 8 : bIdx == 2 ? 2 : bIdx == 3 ? 10 :
+            bIdx == 4 ? 12 : bIdx == 5 ? 4 : bIdx == 6 ? 14 : bIdx == 7 ? 6 :
+            bIdx == 8 ? 3 : bIdx == 9 ? 11 : bIdx == 10 ? 1 : bIdx == 11 ? 9 :
+            bIdx == 12 ? 15 : bIdx == 13 ? 7 : bIdx == 14 ? 13 : 5
+          ) / 16.0;
+          if (uFadeAlpha <= bayer) discard;
+        }
+        if (uLmFlags1.w > 0.5) {
           // Dissolve un-engraved gold patch background so ONLY chiseled antique-gold strokes render seamlessly on the 24K sphere!
           float etchAlpha = smoothstep(0.76, 0.34, diffuseColor.r);
           float edgeMask =
@@ -245,6 +278,17 @@ export function injectCyclesDualLightmap(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
         {
+          float isDeskShade = uLmFlags0.x;
+          float isCopperShade = uLmFlags0.y;
+          float isFloorShade = uLmFlags0.z;
+          float isCabLed = uLmFlags0.w;
+          float isFoilPoster = uLmFlags1.x;
+          float isCatFur = uLmFlags1.y;
+          float isGoldTrophy = uLmFlags1.z;
+          float isMateVirola = uLmFlags2.x;
+          float isPaper = uLmFlags2.y;
+          float isFeltPad = uLmFlags2.z;
+
           // Decode power-law HDR Cycles OptiX GI (MAX_SCALE = 5.0, GAMMA = 2.6)
           vec3 lmW = pow(max(texture2D(uLmWarm, vLmUv).rgb, vec3(0.0)), vec3(2.6)) * 5.0;
           vec3 lmC = pow(max(texture2D(uLmCold, vLmUv).rgb, vec3(0.0)), vec3(2.6)) * 5.0;
@@ -255,7 +299,7 @@ export function injectCyclesDualLightmap(
           float bounce = exp2(-dot(desk,desk));
           float gallery = smoothstep(1.2, 2.1, abs(vLmWorldPos.x));
           float high = smoothstep(0.13, 0.69, vLmWorldPos.y) * (1.0 - gallery);
-          float highSuppress = mix(high, 0.0, ${isCopperShade.toFixed(1)});
+          float highSuppress = mix(high, 0.0, isCopperShade);
           float warmth = min(1.12, 0.066 + 0.74 * lamp + 0.59 * bounce + 0.46 * gallery);
           vec3 warm = lmW * warmth * vec3(1.10, 0.94, 0.74) * mix(1.0, 0.10, highSuppress);
           warm += lmC * (1.0 - min(1.0, warmth)) * vec3(0.31, 0.49, 0.74);
@@ -263,10 +307,10 @@ export function injectCyclesDualLightmap(
 
           // Rich Stage 1 V8 chiaroscuro contrast curve (cures flat washed-out gray shadows!)
           float gammaContrast = mix(1.20, 1.13, uLampMix);
-          vec3 irr = pow(max(rawIrr, vec3(0.0)), vec3(gammaContrast)) * uBakeGain * ${gainMul.toFixed(3)};
+          vec3 irr = pow(max(rawIrr, vec3(0.0)), vec3(gammaContrast)) * uBakeGain * uGainMul;
 
           // Gentle luminance-preserving filmic shoulder on warm-lit desk paper (keeps warm 2700K parchment hue while saving ink & pen shadows!)
-          if (${isPaper.toFixed(1)} > 0.5) {
+          if (isPaper > 0.5) {
             float paperPeak = dot(irr, vec3(0.2126, 0.7152, 0.0722));
             irr /= (1.0 + paperPeak * 0.44 * uLampMix);
           }
@@ -317,7 +361,7 @@ export function injectCyclesDualLightmap(
           // Replace flat real-time diffuse with 8-bounce Cycles GI (r184: explicit 1-metalness multiply!)
           reflectedLight.directDiffuse = vec3(0.0);
           vec3 baseDiffuse = material.diffuseColor;
-          if (${isFeltPad.toFixed(1)} > 0.5) {
+          if (isFeltPad > 0.5) {
             baseDiffuse *= mix(0.84, 0.76, uLampMix);
           }
           reflectedLight.indirectDiffuse = baseDiffuse * (1.0 - material.metalness) * irr;
@@ -330,24 +374,24 @@ export function injectCyclesDualLightmap(
 
           // Surgical specular floors ONLY for actively lit hero reflective focal props
           float heroFloor = 0.0;
-          if (${isGoldTrophy.toFixed(1)} > 0.5) heroFloor = mix(0.28, 0.84, uLampMix);
-          else if (${isCopperShade.toFixed(1)} > 0.5) heroFloor = mix(0.10, 0.88, uLampMix);
-          else if (${isMateVirola.toFixed(1)} > 0.5) heroFloor = mix(0.42, 0.78, uLampMix);
-          else if (${isFoilPoster.toFixed(1)} > 0.5) heroFloor = 0.64;
+          if (isGoldTrophy > 0.5) heroFloor = mix(0.28, 0.84, uLampMix);
+          else if (isCopperShade > 0.5) heroFloor = mix(0.10, 0.88, uLampMix);
+          else if (isMateVirola > 0.5) heroFloor = mix(0.42, 0.78, uLampMix);
+          else if (isFoilPoster > 0.5) heroFloor = 0.64;
 
           float so = max(mix(1.0, soBase, uSpecOccStrength), heroFloor);
-          if (${isFeltPad.toFixed(1)} > 0.5) so *= 0.42;
-          float specBoost = ${isGoldTrophy.toFixed(1)} > 0.5
+          if (isFeltPad > 0.5) so *= 0.42;
+          float specBoost = isGoldTrophy > 0.5
             ? mix(0.95, 1.42, uLampMix)
-            : ${isCopperShade.toFixed(1)} > 0.5
+            : isCopperShade > 0.5
               ? mix(0.96, 1.56, uLampMix)
-              : ${isMateVirola.toFixed(1)} > 0.5
+              : isMateVirola > 0.5
                 ? 1.15
                 : 1.0;
 
           reflectedLight.indirectSpecular *= so * specBoost;
           reflectedLight.directSpecular *= mix(1.0, 0.34, highSuppress * (1.0 - material.metalness) * uLampMix);
-          if (${isCopperShade.toFixed(1)} > 0.5) {
+          if (isCopperShade > 0.5) {
             // Razor-thin warm brass-lip glint ONLY on the bottom 1.2cm rolled rim (100% solid dark spun copper above!)
             float lip = 1.0 - smoothstep(0.288, 0.304, vLmWorldPos.y);
             totalEmissiveRadiance += vec3(0.34, 0.13, 0.025) * lip * lip * uLampMix;
@@ -362,7 +406,7 @@ export function injectCyclesDualLightmap(
           #endif
 
           // V15A Grounded Sleeping Tabby Cat: true world-Y cushion contact shadow + crisp ginger stripes + light-gated micro fur rim!
-          if (${isCatFur.toFixed(1)} > 0.5) {
+          if (isCatFur > 0.5) {
             float ndv = clamp(dot(normalize(geometryNormal), normalize(geometryViewDir)), 0.0, 1.0);
             float rim = pow(1.0 - ndv, 3.6);
             vec3 furSheen = mix(vec3(0.26, 0.40, 0.62), vec3(0.98, 0.66, 0.34), uLampMix);
@@ -375,12 +419,12 @@ export function injectCyclesDualLightmap(
           }
 
           // Translucent glowing copper desk lamp inner cone (switches cleanly OFF with lamp!)
-          if (${isDeskShade.toFixed(1)} > 0.5) {
+          if (isDeskShade > 0.5) {
             reflectedLight.indirectDiffuse *= 0.30;
             totalEmissiveRadiance = vec3(1.0, 0.70, 0.33) * (2.05 * uLampMix);
           }
           // Floor lamp warm-linen drum shade with broad, natural woven diffusion (zero hard white horizontal band!)
-          if (${isFloorShade.toFixed(1)} > 0.5) {
+          if (isFloorShade > 0.5) {
             float yn = clamp((vLmLocalPos.y + 0.165) / 0.33, 0.0, 1.0);
             float core = exp(-pow((yn - 0.45) / 0.62, 2.0));
             float linenGrain = 0.965 + 0.035 * sin(vLmWorldPos.y * 340.0) * cos((vLmWorldPos.x + vLmWorldPos.z) * 260.0);
@@ -389,7 +433,7 @@ export function injectCyclesDualLightmap(
             totalEmissiveRadiance = shadeGrad * (0.94 * uLampMix);
           }
           // 3400K neutral-warm glass shoe cabinet LED strips
-          if (${isCabLed.toFixed(1)} > 0.5) {
+          if (isCabLed > 0.5) {
             totalEmissiveRadiance = vec3(1.0, 0.88, 0.74) * (2.45 * uLampMix);
           }
         }`,
@@ -409,12 +453,13 @@ export function enhanceDynamicPropMaterial(
   const specOcc = opts.specOcc ?? 0.80;
   const warmBounce = opts.warmBounce ?? 0.20;
 
-  mat.customProgramCacheKey = () =>
-    `ljwen_v10_dynprop_${specOcc.toFixed(2)}_${warmBounce.toFixed(2)}`;
+  mat.customProgramCacheKey = () => 'ljwen_v10_dynprop';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uLampMix = sharedUniforms.uLampMix;
     shader.uniforms.uSpecOccStrength = sharedUniforms.uSpecOccStrength;
+    shader.uniforms.uDynSpecOcc = { value: specOcc };
+    shader.uniforms.uDynWarmBounce = { value: warmBounce };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -434,7 +479,9 @@ export function enhanceDynamicPropMaterial(
         `#include <common>
         varying vec3 vPropWorldPos;
         uniform float uLampMix;
-        uniform float uSpecOccStrength;`,
+        uniform float uSpecOccStrength;
+        uniform float uDynSpecOcc;
+        uniform float uDynWarmBounce;`,
       )
       .replace(
         '#include <lights_fragment_maps>',
@@ -443,7 +490,7 @@ export function enhanceDynamicPropMaterial(
           float deskDist = length(vPropWorldPos - vec3(-0.37, 0.35, -0.07));
           float floorLDist = length(vPropWorldPos - vec3(-1.58, 1.15, -0.42));
           float warmFill = (exp(-deskDist * 0.78) * 0.45 + exp(-floorLDist * 0.42) * 0.34) * uLampMix;
-          vec3 cozyIndirect = vec3(1.0, 0.69, 0.38) * warmFill * ${warmBounce.toFixed(3)};
+          vec3 cozyIndirect = vec3(1.0, 0.69, 0.38) * warmFill * uDynWarmBounce;
           vec3 coldIndirect = vec3(0.24, 0.39, 0.66) * 0.075 * (1.0 - uLampMix * 0.55);
           // Warm oak floor bounce + contact grounding near floor level (-0.77m)
           float floorContact = smoothstep(-0.775, -0.640, vPropWorldPos.y);
@@ -458,7 +505,7 @@ export function enhanceDynamicPropMaterial(
         `#include <lights_fragment_end>
         {
           float floorFade = smoothstep(-0.78, -0.58, vPropWorldPos.y);
-          float so = mix(1.0, clamp(0.32 + 0.68 * floorFade, 0.22, 1.0), ${specOcc.toFixed(2)} * uSpecOccStrength);
+          float so = mix(1.0, clamp(0.32 + 0.68 * floorFade, 0.22, 1.0), uDynSpecOcc * uSpecOccStrength);
           reflectedLight.indirectSpecular *= so;
           #ifdef USE_CLEARCOAT
             clearcoatSpecularIndirect *= so;

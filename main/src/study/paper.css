@@ -66,10 +66,12 @@ html[lang][data-page] .study-root{
   & .corner-nav{counter-reset:item}
   & .corner-nav button{counter-increment:item}
   & .corner-nav button.is-active::after,& .corner-nav button:hover::after{content:"";position:absolute;left:20%;right:20%;bottom:-6px;border-bottom:1px solid var(--foil)}
-  & .hud-capsule,& .threshold-pill{font:16px var(--pen);padding:0 4px;min-height:42px}
+  & .hud-capsule{font:16px var(--pen);padding:0 4px;min-height:42px}
+  & .threshold-pill{font:15px 'Noto Serif SC',Georgia,serif;padding:0 4px;min-height:42px}
   & .hud-capsule svg{width:15px;height:15px}
   & .hud-capsule-kbd{color:inherit;font:600 12px 'Cormorant Garamond'}
-  & :is(.lofi-confirm-title,.tomorrow-slip-title,.tomorrow-seal span,.threshold-prompt){font-family:Brush,var(--pen);font-weight:400}
+  & :is(.lofi-confirm-title,.tomorrow-slip-title,.tomorrow-seal span){font-family:Brush,var(--pen);font-weight:400}
+  & .threshold-prompt{font-family:Brush,'Noto Serif SC',Georgia,serif;font-weight:400}
   & .cmdk-panel:focus-visible{outline:none}
   & .cmdk-item{flex-shrink:0}
   & .cmdk-label{line-break:strict;text-wrap:balance}
