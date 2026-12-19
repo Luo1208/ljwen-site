@@ -9,6 +9,8 @@ import {
   isMainSitePathname,
   isMainSiteUrl,
   parseEntrySource,
+  parseMainSitePathname,
+  safeDecodeSegment,
 } from './cabinetContract.ts';
 
 describe('cabinetContract: constants, parseEntrySource & getCabinetFallbackUrl', () => {
@@ -73,15 +75,19 @@ describe('cabinetContract: isMainSitePathname whitelist', () => {
     }
   });
 
-  it('rejects /xinggui/, arbitrary future subsites, 3+ segments, malformed encoding, and non-whitelisted paths', () => {
+  it('rejects /index.html/, /xinggui/, arbitrary future subsites, 3+ segments, malformed encoding, and non-whitelisted paths', () => {
     for (const invalid of [
       '',
       'about',
       'cabinet/',
+      '/index.html/',
+      '/INDEX.HTML/',
+      '/index.html/index.html',
       '//',
       '///',
       '//about/',
       '/about//',
+      '/about//index.html',
       '/about/foo',
       '/cabinet/bar/',
       '/online/baz/index.html',
@@ -93,7 +99,12 @@ describe('cabinetContract: isMainSitePathname whitelist', () => {
       '/work/%ZZ',
       '/posts/./',
       '/posts/../',
+      '/posts/%2e/',
+      '/posts/%2e%2e/',
       '/work/index.html/',
+      '/work/index.html/index.html',
+      '/constructor/',
+      '/toString/foo',
       '/xinggui',
       '/xinggui/',
       '/xinggui/index.html',
@@ -105,7 +116,33 @@ describe('cabinetContract: isMainSitePathname whitelist', () => {
       '/foo-index.html',
     ]) {
       assert.equal(isMainSitePathname(invalid), false, `expected rejected pathname: ${invalid}`);
+      assert.equal(parseMainSitePathname(invalid), null, `expected null parseMainSitePathname: ${invalid}`);
     }
+  });
+
+  it('parses root, single-segment sections, and 2-segment items cleanly via parseMainSitePathname & safeDecodeSegment', () => {
+    assert.deepEqual(parseMainSitePathname('/'), { kind: 'root' });
+    assert.deepEqual(parseMainSitePathname('/index.html'), { kind: 'root' });
+    assert.deepEqual(parseMainSitePathname('/INDEX.HTML'), { kind: 'root' });
+    assert.deepEqual(parseMainSitePathname('/about'), { kind: 'section', doc: 'about' });
+    assert.deepEqual(parseMainSitePathname('/about/'), { kind: 'section', doc: 'about' });
+    assert.deepEqual(parseMainSitePathname('/about/index.html'), { kind: 'section', doc: 'about' });
+    assert.deepEqual(parseMainSitePathname('/works/'), { kind: 'section', doc: 'works' });
+    assert.deepEqual(parseMainSitePathname('/notes/index.html'), { kind: 'section', doc: 'notes' });
+    assert.deepEqual(parseMainSitePathname('/cabinet/'), { kind: 'section', doc: 'cabinet' });
+    assert.deepEqual(parseMainSitePathname('/online'), { kind: 'section', doc: 'online' });
+    assert.deepEqual(parseMainSitePathname('/work/rainy-soundscape-mixer/'), {
+      kind: 'item',
+      doc: 'work',
+      slug: 'rainy-soundscape-mixer',
+    });
+    assert.deepEqual(parseMainSitePathname('/notes/hello%20world/index.html'), {
+      kind: 'item',
+      doc: 'post',
+      slug: 'hello world',
+    });
+    assert.equal(safeDecodeSegment('hello%20world'), 'hello world');
+    assert.equal(safeDecodeSegment('%E0%A4%A'), null);
   });
 });
 
@@ -154,6 +191,22 @@ describe('cabinetContract: isMainSiteUrl origin & whitelist guard', () => {
       'https://ljwen.com/posts/a/b/',
       'https://ljwen.com/about/extra/',
       'https://ljwen.com/posts/%E0%A4%A/',
+      'https://ljwen.com/index.html/',
+      '/index.html/',
+      'https://ljwen.com///',
+      '///',
+      'https://ljwen.com//about/',
+      '//about/',
+      'https://ljwen.com/about//',
+      '/about//',
+      'https://ljwen.com/work/index.html/',
+      '/work/index.html/',
+      'https://ljwen.com/posts/./',
+      '/posts/./',
+      'https://ljwen.com/posts/../',
+      '/posts/../',
+      'https://ljwen.com/posts/%2e/',
+      'https://ljwen.com/posts/%2e%2e/',
       'https://ljwen.com/about/../xinggui/',
       'https://example.com/',
       'https://example.com/cabinet/',

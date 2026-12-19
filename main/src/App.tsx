@@ -20,11 +20,11 @@ import {
   buildReaderUrl,
   buildStudyReturnUrl,
   parseReaderRoute,
-  parseReturnIntent,
   type ReaderDocKind,
   type ReaderRoute,
   type StudyReturnIntent,
 } from './lib/readerBridge';
+import { parseReturnIntent, shouldShowNoWebGL2Notice } from './lib/siteNavigation';
 import { studySoundscape, type SoundscapeState } from './lib/studySoundscape';
 import type {
   DesktopAppId,
@@ -45,6 +45,8 @@ const APP_TO_CH: Record<DesktopAppId, number> = {
   notes: 3,
   cabinet: 4,
 };
+
+const NO_WEBGL2_NOTICE = '当前浏览器暂不支持 WebGL2 3D 书房，请继续在纸本档案中阅读。';
 
 function enableRecordSound() {
   if (!studySoundscape.state.enabled && sessionStorage.getItem('study.sound') !== 'off') {
@@ -112,7 +114,9 @@ export function App({ initialReader }: {
   const [readerRoute, setReaderRoute] = useState<ReaderRoute>(() => parseReaderRoute());
   const [studyMounted, setStudyMounted] = useState<boolean>(() => !readerRoute.active);
   const [contextLost, setContextLost] = useState(false);
-  const [studyNotice, setStudyNotice] = useState<string | null>(null);
+  const [studyNotice, setStudyNotice] = useState<string | null>(() =>
+    shouldShowNoWebGL2Notice(readerRoute, window.location.search) ? NO_WEBGL2_NOTICE : null,
+  );
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<StudySceneEngine | null>(null);
@@ -227,6 +231,9 @@ export function App({ initialReader }: {
     const onPopState = () => {
       const next = parseReaderRoute();
       setReaderRoute(next);
+      setStudyNotice(
+        shouldShowNoWebGL2Notice(next, window.location.search) ? NO_WEBGL2_NOTICE : null,
+      );
       if (!next.active) {
         const stored =
           (history.state?.studyReturn as StudyReturnIntent | undefined) ??
@@ -645,6 +652,7 @@ export function App({ initialReader }: {
       window.history.replaceState({ ...history.state, studyReturn: intent }, '');
       const nextUrl = buildReaderUrl(doc, slug);
       window.history.pushState({ deskDepth: entered ? 1 : 0 }, '', nextUrl);
+      setStudyNotice(null);
       setReaderRoute({ active: true, doc, slug });
     },
     [activeCh, station, entered, lampOn],
@@ -654,6 +662,7 @@ export function App({ initialReader }: {
     const nextUrl = buildReaderUrl(doc, slug);
     const depth = history.state?.deskDepth;
     window.history.pushState(depth ? { deskDepth: depth + 1 } : null, '', nextUrl);
+    setStudyNotice(null);
     setReaderRoute({ active: true, doc, slug });
   }, []);
 
@@ -674,7 +683,7 @@ export function App({ initialReader }: {
 
       const cap = probeStudyCapability();
       if (!cap.supported) {
-        setStudyNotice('当前浏览器暂不支持 WebGL2 3D 书房，请继续在纸本档案中阅读。');
+        setStudyNotice(NO_WEBGL2_NOTICE);
         return;
       }
       setStudyNotice(null);

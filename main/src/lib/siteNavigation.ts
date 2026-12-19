@@ -2,6 +2,7 @@ import {
   CABINET_PAPER_RETURN_URL,
   CABINET_RETURN_PARAM,
   CABINET_RETURN_VALUE,
+  parseMainSitePathname,
 } from '../../../shared/cabinetContract.ts';
 
 export const STUDY_MIN_WIDTH = 960;
@@ -93,46 +94,21 @@ const QUERY_READER_DOCS: readonly ReaderDocKind[] = [
   'online',
 ];
 
-function safeDecodeSegment(raw: string): string | null {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-}
-
 export function parseCleanPathRoute(pathname: string): ReaderRoute | null {
-  const trimmed = pathname
-    .replace(/\/+$/, '')
-    .replace(/(?:^|\/)index\.html$/i, '')
-    .replace(/\/+$/, '');
-  if (!trimmed) return null;
-
-  const parts = trimmed.replace(/^\/+/, '').split('/');
-  if (parts.length === 1) {
-    const [head] = parts;
-    if (head === 'about') return { active: true, doc: 'about' };
-    if (head === 'online') return { active: true, doc: 'online' };
-    if (head === 'cabinet') return { active: true, doc: 'cabinet' };
-    if (head === 'work' || head === 'works') return { active: true, doc: 'works' };
-    if (head === 'posts' || head === 'notes') return { active: true, doc: 'notes' };
-    return { active: true, doc: 'not-found' };
-  }
-
-  if (parts.length === 2) {
-    const [head, rawSlug] = parts;
-    const slug = safeDecodeSegment(rawSlug);
-    if (slug !== null && slug.length > 0) {
-      if (head === 'work' || head === 'works') return { active: true, doc: 'work', slug };
-      if (head === 'posts' || head === 'notes') return { active: true, doc: 'post', slug };
-    }
-  }
-
-  return { active: true, doc: 'not-found' };
+  const matched = parseMainSitePathname(pathname);
+  if (matched === null) return { active: true, doc: 'not-found' };
+  if (matched.kind === 'root') return null;
+  if (matched.kind === 'section') return { active: true, doc: matched.doc };
+  return { active: true, doc: matched.doc, slug: matched.slug };
 }
 
 function isExplicitReadingParams(params: URLSearchParams): boolean {
   return params.get('reading') === '1' || params.get('mode') === 'reading';
+}
+
+export function shouldShowNoWebGL2Notice(route: ReaderRoute, search: string): boolean {
+  if (!route.active || route.fallbackReason !== 'no-webgl2') return false;
+  return new URLSearchParams(search).get('mode') === 'study';
 }
 
 export function parseReturnIntent(pathname: string, search: string): StudyReturnIntent | null {
@@ -143,6 +119,26 @@ export function parseReturnIntent(pathname: string, search: string): StudyReturn
     return { station: 'monitor', app: 'cabinet', lampOn: true };
   }
   return null;
+}
+
+function resolveStudyOrFallback(
+  input: Pick<ResolveNavigationInput, 'viewportWidth' | 'gpu'>,
+  fallbackDoc: 'home' | 'cabinet',
+  allowSoftOverrides: boolean,
+): ReaderRoute {
+  if (!allowSoftOverrides && input.viewportWidth < STUDY_MIN_WIDTH) {
+    return { active: true, doc: fallbackDoc, fallbackReason: 'mobile' };
+  }
+
+  const gpuState = typeof input.gpu === 'function' ? input.gpu() : input.gpu;
+  if (gpuState === 'none') {
+    return { active: true, doc: fallbackDoc, fallbackReason: 'no-webgl2' };
+  }
+  if (!allowSoftOverrides && gpuState === 'sw') {
+    return { active: true, doc: fallbackDoc, fallbackReason: 'software-gpu' };
+  }
+
+  return { active: false, doc: 'home' };
 }
 
 export function resolveNavigation(input: ResolveNavigationInput): ReaderRoute {
@@ -160,17 +156,7 @@ export function resolveNavigation(input: ResolveNavigationInput): ReaderRoute {
   if (pathRoute) return pathRoute;
 
   if (params.get(CABINET_RETURN_PARAM) === CABINET_RETURN_VALUE) {
-    if (input.viewportWidth < STUDY_MIN_WIDTH) {
-      return { active: true, doc: 'cabinet', fallbackReason: 'mobile' };
-    }
-    const gpuState = typeof input.gpu === 'function' ? input.gpu() : input.gpu;
-    if (gpuState === 'none') {
-      return { active: true, doc: 'cabinet', fallbackReason: 'no-webgl2' };
-    }
-    if (gpuState === 'sw') {
-      return { active: true, doc: 'cabinet', fallbackReason: 'software-gpu' };
-    }
-    return { active: false, doc: 'home' };
+    return resolveStudyOrFallback(input, 'cabinet', false);
   }
 
   const explicitStudy =
@@ -180,19 +166,7 @@ export function resolveNavigation(input: ResolveNavigationInput): ReaderRoute {
         params.get('thresholdStill') === '1' ||
         params.has('page')));
 
-  if (!explicitStudy && input.viewportWidth < STUDY_MIN_WIDTH) {
-    return { active: true, doc: 'home', fallbackReason: 'mobile' };
-  }
-
-  const gpuState = typeof input.gpu === 'function' ? input.gpu() : input.gpu;
-  if (gpuState === 'none') {
-    return { active: true, doc: 'home', fallbackReason: 'no-webgl2' };
-  }
-  if (!explicitStudy && gpuState === 'sw') {
-    return { active: true, doc: 'home', fallbackReason: 'software-gpu' };
-  }
-
-  return { active: false, doc: 'home' };
+  return resolveStudyOrFallback(input, 'home', explicitStudy);
 }
 
 export function planBootHead(input: PlanBootHeadInput): BootHeadPlan {

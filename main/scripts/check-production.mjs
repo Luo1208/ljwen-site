@@ -51,13 +51,13 @@ function startCaddyLikeServer() {
 
 const HEAVY_3D_RE = /\/assets\/(three|postprocessing|StudySceneEngine)-|\/models\/.*\.glb(\.gz)?$|\/textures\/lm_.*\.webp$/;
 
-function installWebGL2Tracker(page, { forceSwiftShader = false } = {}) {
-  return page.addInitScript(({ swiftShader }) => {
+function installWebGL2Tracker(page, { forceSwiftShader = false, disableWebGL2 = false } = {}) {
+  return page.addInitScript(({ swiftShader, noWebGL2 }) => {
     const events = [];
     window.__webgl2Events = events;
     const orig = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, attrs, ...rest) {
-      const gl = orig.call(this, type, attrs, ...rest);
+      const gl = noWebGL2 && type === 'webgl2' ? null : orig.call(this, type, attrs, ...rest);
       if (type === 'webgl2') {
         events.push({
           created: Boolean(gl),
@@ -77,70 +77,123 @@ function installWebGL2Tracker(page, { forceSwiftShader = false } = {}) {
       }
       return gl;
     };
-  }, { swiftShader: forceSwiftShader });
+  }, { swiftShader: forceSwiftShader, noWebGL2: disableWebGL2 });
+}
+
+async function withTrackedPage(
+  browser,
+  {
+    viewport = { width: 1440, height: 900 },
+    trackWebGL2 = false,
+    forceSwiftShader = false,
+    disableWebGL2 = false,
+  } = {},
+  fn,
+) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  if (trackWebGL2 || forceSwiftShader || disableWebGL2) {
+    await installWebGL2Tracker(page, { forceSwiftShader, disableWebGL2 });
+  }
+  const errors = [];
+  const heavy3d = [];
+  const external = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '127.0.0.1') external.push(r.url());
+    if (HEAVY_3D_RE.test(u.pathname)) heavy3d.push(u.pathname);
+  });
+  try {
+    return await fn({ ctx, page, errors, heavy3d, external });
+  } finally {
+    await ctx.close();
+  }
 }
 
 const { server, base } = await startCaddyLikeServer();
 const browser = await chromium.launch(config.launchOptions);
 
+async function verifyCabinetReturnFallback({
+  label,
+  viewport,
+  forceSwiftShader = false,
+  expectedBootGpu,
+  expectedCreatedContexts,
+}) {
+  await withTrackedPage(
+    browser,
+    { viewport, trackWebGL2: true, forceSwiftShader },
+    async ({ page, errors, heavy3d }) => {
+      await page.goto(`${base}/?return=cabinet`, { waitUntil: 'networkidle' });
+      await page.locator('.real-reader-root .rr-main h1').waitFor();
+      await page.waitForFunction(() => location.pathname === '/cabinet/' && location.search === '');
+      const state = await page.evaluate(() => ({
+        pathname: location.pathname,
+        search: location.search,
+        h1: document.querySelector('.real-reader-root .rr-main h1')?.textContent?.trim(),
+        bootMode: document.documentElement.dataset.bootMode,
+        bootGpu: document.documentElement.dataset.bootGpu,
+        hasLamplitPreload: Boolean(document.querySelector('link[rel="preload"][href*="reading-lamplit"]')),
+        webgl2Events: window.__webgl2Events,
+      }));
+      assert.equal(state.pathname, '/cabinet/');
+      assert.equal(state.search, '');
+      assert.equal(state.h1, '藏录');
+      assert.equal(state.bootMode, 'lofi');
+      assert.equal(state.bootGpu, expectedBootGpu, `${label} data-boot-gpu mismatch`);
+      assert.equal(state.hasLamplitPreload, false, `${label} must not preload home lamplit image`);
+      assert.equal(
+        state.webgl2Events.filter((e) => e.created).length,
+        expectedCreatedContexts,
+        `${label} WebGL2 context count mismatch: ${JSON.stringify(state.webgl2Events)}`,
+      );
+      if (expectedCreatedContexts === 0) {
+        assert.deepEqual(state.webgl2Events, [], `${label} must create 0 WebGL2 contexts`);
+      }
+      assert.deepEqual(heavy3d, [], `${label} must download 0 3D assets: ${heavy3d}`);
+      assert.deepEqual(errors, [], `${label} errors: ${errors}`);
+    },
+  );
+}
+
 try {
   // 1. Mobile (< 960px) visits "/": zero 3D assets, zero WebGL2 probes, instant LO-FI, zero trial bar, zero overflow
   for (const [width, height] of [[390, 844], [320, 640]]) {
-    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    await installWebGL2Tracker(page);
-    const errors = [];
-    const heavy3d = [];
-    const external = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    page.on('request', (r) => {
-      const u = new URL(r.url());
-      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '127.0.0.1') external.push(r.url());
-      if (HEAVY_3D_RE.test(u.pathname)) heavy3d.push(u.pathname);
-    });
-    await page.goto(`${base}/`, { waitUntil: 'networkidle' });
-    await page.locator('.real-reader-root').waitFor();
-    assert.equal(await page.locator('#proof, #unfold').count(), 0, 'Production must not render #proof or #unfold');
-    assert.deepEqual(heavy3d, [], `Mobile ${width}px must download 0 3D chunks/models, got ${heavy3d}`);
-    assert.deepEqual(external, [], `External requests forbidden: ${external}`);
-    const mobileBoot = await page.evaluate(() => ({
-      bootMode: document.documentElement.dataset.bootMode,
-      bootGpu: document.documentElement.dataset.bootGpu,
-      webgl2Events: window.__webgl2Events,
-      hasLamplitPreload: Boolean(document.querySelector('link[rel="preload"][href="/textures/reading-lamplit.webp?v=walnut"]')),
-      hasPaperPreload: Boolean(document.querySelector('link[rel="modulepreload"][href*="RealPaperReader-"]')),
-      hasStudyPreload: Boolean(document.querySelector('link[rel="modulepreload"][href*="StudySceneEngine-"]')),
-    }));
-    assert.equal(mobileBoot.bootMode, 'lofi');
-    assert.equal(mobileBoot.bootGpu, undefined, `Mobile ${width}px must leave data-boot-gpu unset`);
-    assert.deepEqual(mobileBoot.webgl2Events, [], `Mobile ${width}px must create 0 WebGL2 contexts`);
-    assert.equal(mobileBoot.hasLamplitPreload, true, `Mobile ${width}px home must preload reading-lamplit image`);
-    assert.equal(mobileBoot.hasPaperPreload, true, `Mobile ${width}px must modulepreload RealPaperReader chunk`);
-    assert.equal(mobileBoot.hasStudyPreload, false, `Mobile ${width}px must not modulepreload StudySceneEngine chunk`);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    assert(overflow <= 0, `Mobile ${width}px horizontal overflow: ${overflow}`);
-    assert.deepEqual(errors, [], `Mobile ${width}px errors: ${errors}`);
-    await ctx.close();
+    await withTrackedPage(
+      browser,
+      { viewport: { width, height }, trackWebGL2: true },
+      async ({ page, errors, heavy3d, external }) => {
+        await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+        await page.locator('.real-reader-root').waitFor();
+        assert.equal(await page.locator('#proof, #unfold').count(), 0, 'Production must not render #proof or #unfold');
+        assert.deepEqual(heavy3d, [], `Mobile ${width}px must download 0 3D chunks/models, got ${heavy3d}`);
+        assert.deepEqual(external, [], `External requests forbidden: ${external}`);
+        const mobileBoot = await page.evaluate(() => ({
+          bootMode: document.documentElement.dataset.bootMode,
+          bootGpu: document.documentElement.dataset.bootGpu,
+          webgl2Events: window.__webgl2Events,
+          hasLamplitPreload: Boolean(document.querySelector('link[rel="preload"][href="/textures/reading-lamplit.webp?v=walnut"]')),
+          hasPaperPreload: Boolean(document.querySelector('link[rel="modulepreload"][href*="RealPaperReader-"]')),
+          hasStudyPreload: Boolean(document.querySelector('link[rel="modulepreload"][href*="StudySceneEngine-"]')),
+        }));
+        assert.equal(mobileBoot.bootMode, 'lofi');
+        assert.equal(mobileBoot.bootGpu, undefined, `Mobile ${width}px must leave data-boot-gpu unset`);
+        assert.deepEqual(mobileBoot.webgl2Events, [], `Mobile ${width}px must create 0 WebGL2 contexts`);
+        assert.equal(mobileBoot.hasLamplitPreload, true, `Mobile ${width}px home must preload reading-lamplit image`);
+        assert.equal(mobileBoot.hasPaperPreload, true, `Mobile ${width}px must modulepreload RealPaperReader chunk`);
+        assert.equal(mobileBoot.hasStudyPreload, false, `Mobile ${width}px must not modulepreload StudySceneEngine chunk`);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        assert(overflow <= 0, `Mobile ${width}px horizontal overflow: ${overflow}`);
+        assert.deepEqual(errors, [], `Mobile ${width}px errors: ${errors}`);
+      },
+    );
   }
   console.log('1. Mobile 390/320 default LO-FI + 0 WebGL2 probes + zero 3D download + zero overflow OK');
 
   // 2. Clean static multi-page routes (exact Caddy file_server semantics) + 0 WebGL2 probes + dark anti-FOUC + print CSS
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    await installWebGL2Tracker(page);
-    const errors = [];
-    const heavy3d = [];
-    const external = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    page.on('request', (r) => {
-      const u = new URL(r.url());
-      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '127.0.0.1') external.push(r.url());
-      if (HEAVY_3D_RE.test(u.pathname)) heavy3d.push(u.pathname);
-    });
-
+  await withTrackedPage(browser, { trackWebGL2: true }, async ({ page, errors, heavy3d, external }) => {
     const routeExpectations = [
       ['/about/', '关于我'],
       ['/posts/', '手记'],
@@ -217,19 +270,11 @@ try {
     assert.equal(r404?.status(), 404);
     assert((await page.locator('h1').innerText()).includes('这页不在书架上'));
     assert.deepEqual(notFoundPageErrors, [], `404 page JS errors: ${notFoundPageErrors}`);
-    await ctx.close();
-  }
+  });
   console.log('2. Clean static routes (0 WebGL2 probes), dark anti-FOUC, @media print, 404.html, /xinggui/ OK');
 
   // 3. Software GPU auto-fallback on Desktop 1440x900 (single <head> probe, zero second probe)
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    const heavy3d = [];
-    page.on('request', (r) => {
-      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) heavy3d.push(r.url());
-    });
-    await installWebGL2Tracker(page, { forceSwiftShader: true });
+  await withTrackedPage(browser, { forceSwiftShader: true }, async ({ page, errors, heavy3d }) => {
     await page.goto(`${base}/`, { waitUntil: 'networkidle' });
     await page.locator('.real-reader-root').waitFor();
     assert.deepEqual(heavy3d, [], `Software GPU fallback must download 0 3D chunks: ${heavy3d}`);
@@ -245,24 +290,16 @@ try {
       1,
       `SwiftShader fallback must create exactly 1 WebGL2 context (head probe only), got ${JSON.stringify(swBoot.webgl2Events)}`,
     );
-    await ctx.close();
-  }
+    assert.deepEqual(errors, [], `Software GPU fallback errors: ${errors}`);
+  });
   console.log('3. Software GPU (SwiftShader) single-probe auto-fallback to LO-FI OK');
 
   // 4. Desktop 1440x900 HI-FI 3D study: 1 probe before Three.js, zero #proof/#unfold, enters room cleanly, handles webglcontextlost gracefully
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    await installWebGL2Tracker(page);
-    const errors = [];
-    const external = [];
+  await withTrackedPage(browser, { trackWebGL2: true }, async ({ page, errors, external }) => {
     const glbRequests = [];
     const vistaRequests = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     page.on('request', (r) => {
       const u = new URL(r.url());
-      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '127.0.0.1') external.push(r.url());
       if (u.pathname.startsWith('/models/')) glbRequests.push(u.pathname);
       if (u.pathname === '/textures/classical_rain_4f_vista.webp') vistaRequests.push(u.pathname);
     });
@@ -321,8 +358,7 @@ try {
 
     assert.deepEqual(external, [], `External requests forbidden: ${external}`);
     assert.deepEqual(errors, [], `Desktop HI-FI production errors: ${errors}`);
-    await ctx.close();
-  }
+  });
   console.log('4. Desktop HI-FI single boot probe + zero trial-bar + single vista + entry + webglcontextlost recovery OK');
 
   // 5. Fault injection: abort the first classical_rain_4f_vista.webp request -> resilient retry recovers
@@ -343,14 +379,7 @@ try {
   console.log('5. Fault-injection resilient retry on aborted texture OK');
 
   // 6. Cold LO-FI clean route -> click "进书房" runs lazy single WebGL2 probe and enters study
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    await installWebGL2Tracker(page);
-    const errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-
+  await withTrackedPage(browser, { trackWebGL2: true }, async ({ page, errors }) => {
     await page.goto(`${base}/about/`, { waitUntil: 'networkidle' });
     await page.locator('.real-reader-root').waitFor();
     assert.deepEqual(await page.evaluate(() => window.__webgl2Events), [], 'Cold /about/ must create 0 WebGL2 contexts');
@@ -371,16 +400,12 @@ try {
       `Expected 2 total WebGL2 contexts (1 lazy probe + 1 Three.js renderer), got ${JSON.stringify(afterEnter)}`,
     );
     assert.deepEqual(errors, [], `Lazy study-entry errors: ${errors}`);
-    await ctx.close();
-  }
+  });
   console.log('6. Cold LO-FI clean route -> lazy single WebGL2 probe on 进书房 OK');
 
   // 7. Cross-site return (1): HI-FI desk -> Monitor Cabinet -> /xinggui/ multi-page -> 「返回藏录」
   //    Direct monitor cabinet return, zero threshold flash/preload, clean "/", reload persists, Back returns to /xinggui/
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    await installWebGL2Tracker(page);
+  await withTrackedPage(browser, { trackWebGL2: true }, async ({ page, errors }) => {
     await page.addInitScript(() => {
       window.__thresholdFlashSeen = false;
       const checkNode = (node) => {
@@ -399,10 +424,7 @@ try {
       });
       obs.observe(document, { childList: true, subtree: true });
     });
-    const errors = [];
     const thresholdRequests = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     page.on('request', (r) => {
       const p = new URL(r.url()).pathname;
       if (p.includes('entry_threshold_')) thresholdRequests.push(p);
@@ -492,23 +514,11 @@ try {
     assert.equal(backUrl.pathname, '/xinggui/');
     assert.equal(backUrl.searchParams.get('page'), 'catalog');
     assert.deepEqual(errors, [], `HI-FI cross-site return errors: ${errors}`);
-    await ctx.close();
-  }
+  });
   console.log('7. Cross-site HI-FI desk -> /xinggui/ multi-page -> 「返回藏录」 (clean /, zero threshold, reload & Back) OK');
 
   // 8. Cross-site return (2): /cabinet/ -> /xinggui/ single page -> 「返回藏录」 uses single-step history.back(), 0 bytes 3D
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    await installWebGL2Tracker(page);
-    const errors = [];
-    const heavy3d = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    page.on('request', (r) => {
-      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) heavy3d.push(r.url());
-    });
-
+  await withTrackedPage(browser, { trackWebGL2: true }, async ({ page, errors, heavy3d }) => {
     await page.goto(`${base}/cabinet/`, { waitUntil: 'networkidle' });
     await page.locator('#paper-signal').waitFor({ state: 'visible' });
     await Promise.all([
@@ -543,23 +553,11 @@ try {
     assert.deepEqual(afterBack.webgl2Events, [], 'LO-FI /cabinet/ return must create 0 WebGL2 contexts');
     assert.deepEqual(heavy3d, [], `LO-FI single-page return must download 0 3D assets: ${heavy3d}`);
     assert.deepEqual(errors, [], `LO-FI single-page return errors: ${errors}`);
-    await ctx.close();
-  }
+  });
   console.log('8. Cross-site /cabinet/ -> /xinggui/ single-page -> 「返回藏录」 single-step history.back() + 0 bytes 3D OK');
 
   // 9. Cross-site return (3): /cabinet/ -> /xinggui/ multi-page -> 「返回藏录」 direct to /cabinet/, 0 bytes 3D
-  {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const page = await ctx.newPage();
-    await installWebGL2Tracker(page);
-    const errors = [];
-    const heavy3d = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-    page.on('request', (r) => {
-      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) heavy3d.push(r.url());
-    });
-
+  await withTrackedPage(browser, { trackWebGL2: true }, async ({ page, errors, heavy3d }) => {
     await page.goto(`${base}/cabinet/`, { waitUntil: 'networkidle' });
     await page.locator('#paper-signal').waitFor({ state: 'visible' });
     await Promise.all([
@@ -589,96 +587,30 @@ try {
     assert.deepEqual(afterDirect.webgl2Events, [], 'LO-FI multi-page return must create 0 WebGL2 contexts');
     assert.deepEqual(heavy3d, [], `LO-FI multi-page return must download 0 3D assets: ${heavy3d}`);
     assert.deepEqual(errors, [], `LO-FI multi-page return errors: ${errors}`);
-    await ctx.close();
-  }
+  });
   console.log('9. Cross-site /cabinet/ -> /xinggui/ multi-page -> 「返回藏录」 direct /cabinet/ + 0 bytes 3D OK');
 
   // 10. Cross-site return (4): Mobile 390x844 AND Desktop SwiftShader opening /?return=cabinet -> LO-FI /cabinet/, 0 bytes 3D
-  {
-    // 10a. Mobile 390x844
-    const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-    const mobilePage = await mobileCtx.newPage();
-    await installWebGL2Tracker(mobilePage);
-    const mobileErrors = [];
-    const mobileHeavy3d = [];
-    mobilePage.on('pageerror', (e) => mobileErrors.push(e.message));
-    mobilePage.on('console', (m) => { if (m.type() === 'error') mobileErrors.push(m.text()); });
-    mobilePage.on('request', (r) => {
-      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) mobileHeavy3d.push(r.url());
-    });
-    await mobilePage.goto(`${base}/?return=cabinet`, { waitUntil: 'networkidle' });
-    await mobilePage.locator('.real-reader-root .rr-main h1').waitFor();
-    await mobilePage.waitForFunction(() => location.pathname === '/cabinet/' && location.search === '');
-    const mobileState = await mobilePage.evaluate(() => ({
-      pathname: location.pathname,
-      search: location.search,
-      h1: document.querySelector('.real-reader-root .rr-main h1')?.textContent?.trim(),
-      bootMode: document.documentElement.dataset.bootMode,
-      bootGpu: document.documentElement.dataset.bootGpu,
-      hasLamplitPreload: Boolean(document.querySelector('link[rel="preload"][href*="reading-lamplit"]')),
-      webgl2Events: window.__webgl2Events,
-    }));
-    assert.equal(mobileState.pathname, '/cabinet/');
-    assert.equal(mobileState.search, '');
-    assert.equal(mobileState.h1, '藏录');
-    assert.equal(mobileState.bootMode, 'lofi');
-    assert.equal(mobileState.bootGpu, undefined, 'Mobile /?return=cabinet must leave data-boot-gpu unset');
-    assert.equal(mobileState.hasLamplitPreload, false, 'LO-FI cabinet must not preload home lamplit image');
-    assert.deepEqual(mobileState.webgl2Events, [], 'Mobile /?return=cabinet must create 0 WebGL2 contexts');
-    assert.deepEqual(mobileHeavy3d, [], `Mobile /?return=cabinet must download 0 3D assets: ${mobileHeavy3d}`);
-    assert.deepEqual(mobileErrors, [], `Mobile /?return=cabinet errors: ${mobileErrors}`);
-    await mobileCtx.close();
-
-    // 10b. Desktop SwiftShader 1440x900
-    const swCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const swPage = await swCtx.newPage();
-    await installWebGL2Tracker(swPage, { forceSwiftShader: true });
-    const swErrors = [];
-    const swHeavy3d = [];
-    swPage.on('pageerror', (e) => swErrors.push(e.message));
-    swPage.on('console', (m) => { if (m.type() === 'error') swErrors.push(m.text()); });
-    swPage.on('request', (r) => {
-      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) swHeavy3d.push(r.url());
-    });
-    await swPage.goto(`${base}/?return=cabinet`, { waitUntil: 'networkidle' });
-    await swPage.locator('.real-reader-root .rr-main h1').waitFor();
-    await swPage.waitForFunction(() => location.pathname === '/cabinet/' && location.search === '');
-    const swState = await swPage.evaluate(() => ({
-      pathname: location.pathname,
-      search: location.search,
-      h1: document.querySelector('.real-reader-root .rr-main h1')?.textContent?.trim(),
-      bootMode: document.documentElement.dataset.bootMode,
-      bootGpu: document.documentElement.dataset.bootGpu,
-      hasLamplitPreload: Boolean(document.querySelector('link[rel="preload"][href*="reading-lamplit"]')),
-      webgl2Events: window.__webgl2Events,
-    }));
-    assert.equal(swState.pathname, '/cabinet/');
-    assert.equal(swState.search, '');
-    assert.equal(swState.h1, '藏录');
-    assert.equal(swState.bootMode, 'lofi');
-    assert.equal(swState.bootGpu, 'sw');
-    assert.equal(swState.hasLamplitPreload, false);
-    assert.equal(
-      swState.webgl2Events.filter((e) => e.created).length,
-      1,
-      `SwiftShader /?return=cabinet must create exactly 1 WebGL2 probe context, got ${JSON.stringify(swState.webgl2Events)}`,
-    );
-    assert.deepEqual(swHeavy3d, [], `SwiftShader /?return=cabinet must download 0 3D assets: ${swHeavy3d}`);
-    assert.deepEqual(swErrors, [], `SwiftShader /?return=cabinet errors: ${swErrors}`);
-    await swCtx.close();
-  }
+  await verifyCabinetReturnFallback({
+    label: 'Mobile /?return=cabinet',
+    viewport: { width: 390, height: 844 },
+    expectedBootGpu: undefined,
+    expectedCreatedContexts: 0,
+  });
+  await verifyCabinetReturnFallback({
+    label: 'SwiftShader /?return=cabinet',
+    viewport: { width: 1440, height: 900 },
+    forceSwiftShader: true,
+    expectedBootGpu: 'sw',
+    expectedCreatedContexts: 1,
+  });
   console.log('10. Mobile 390x844 & Desktop SwiftShader /?return=cabinet -> LO-FI /cabinet/ + 0 bytes 3D OK');
 
   // 11. Prod DEV-param block: legacy /?screen=1&monitor=on&ch=4 must NOT bypass threshold or enable dev params
-  {
-    const deskCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
-    const deskPage = await deskCtx.newPage();
-    const deskErrors = [];
-    deskPage.on('pageerror', (e) => deskErrors.push(e.message));
-    deskPage.on('console', (m) => { if (m.type() === 'error') deskErrors.push(m.text()); });
-    await deskPage.goto(`${base}/?screen=1&monitor=on&ch=4`, { waitUntil: 'domcontentloaded' });
-    await deskPage.locator('.threshold-prompt.is-ready').waitFor({ timeout: 25000 });
-    const prodGuard = await deskPage.evaluate(() => ({
+  await withTrackedPage(browser, {}, async ({ page, errors }) => {
+    await page.goto(`${base}/?screen=1&monitor=on&ch=4`, { waitUntil: 'domcontentloaded' });
+    await page.locator('.threshold-prompt.is-ready').waitFor({ timeout: 25000 });
+    const prodGuard = await page.evaluate(() => ({
       hasThresholdPreview: Boolean(document.getElementById('threshold-preview')),
       thresholdEntryCount: document.querySelectorAll('.threshold-entry').length,
       activeDeskCount: document.querySelectorAll('.writing-desk:not([inert])').length,
@@ -688,23 +620,69 @@ try {
     assert.equal(prodGuard.thresholdEntryCount, 1, 'Legacy DEV params in prod must NOT skip ThresholdEntry');
     assert.equal(prodGuard.activeDeskCount, 0, 'Legacy DEV params in prod must NOT unlock monitor desk');
     assert.equal(prodGuard.proofCount, 0, 'Production must not render #proof or #unfold');
-    assert.deepEqual(deskErrors, [], `Prod DEV-param block desktop errors: ${deskErrors}`);
-    await deskCtx.close();
-
-    const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-    const mobilePage = await mobileCtx.newPage();
-    await installWebGL2Tracker(mobilePage);
-    const mobileHeavy3d = [];
-    mobilePage.on('request', (r) => {
-      if (HEAVY_3D_RE.test(new URL(r.url()).pathname)) mobileHeavy3d.push(r.url());
-    });
-    await mobilePage.goto(`${base}/?screen=1&monitor=on&ch=4`, { waitUntil: 'networkidle' });
-    await mobilePage.locator('.real-reader-root').waitFor();
-    assert.deepEqual(mobileHeavy3d, [], `Mobile prod DEV-param block must download 0 3D: ${mobileHeavy3d}`);
-    assert.deepEqual(await mobilePage.evaluate(() => window.__webgl2Events), [], 'Mobile prod DEV-param block must create 0 WebGL2 contexts');
-    await mobileCtx.close();
-  }
+    assert.deepEqual(errors, [], `Prod DEV-param block desktop errors: ${errors}`);
+  });
+  await withTrackedPage(
+    browser,
+    { viewport: { width: 390, height: 844 }, trackWebGL2: true },
+    async ({ page, errors, heavy3d }) => {
+      await page.goto(`${base}/?screen=1&monitor=on&ch=4`, { waitUntil: 'networkidle' });
+      await page.locator('.real-reader-root').waitFor();
+      assert.deepEqual(heavy3d, [], `Mobile prod DEV-param block must download 0 3D: ${heavy3d}`);
+      assert.deepEqual(await page.evaluate(() => window.__webgl2Events), [], 'Mobile prod DEV-param block must create 0 WebGL2 contexts');
+      assert.deepEqual(errors, [], `Mobile prod DEV-param block errors: ${errors}`);
+    },
+  );
   console.log('11. Production DEV-param block (/?screen=1&monitor=on&ch=4 ignored on desktop & mobile) OK');
+
+  // 12. Explicit /?mode=study without WebGL2 falls back to LO-FI with explicit notice & 0 bytes 3D (passive / stays quiet)
+  const EXPECTED_NO_WEBGL2_NOTICE = '当前浏览器暂不支持 WebGL2 3D 书房，请继续在纸本档案中阅读。';
+  await withTrackedPage(browser, { disableWebGL2: true }, async ({ page, errors, heavy3d }) => {
+    await page.goto(`${base}/?mode=study`, { waitUntil: 'networkidle' });
+    await page.locator('.real-reader-root').waitFor();
+    const notice = page.locator('.rr-study-notice[role="status"]');
+    await notice.waitFor({ state: 'visible' });
+    assert.equal((await notice.innerText()).trim(), EXPECTED_NO_WEBGL2_NOTICE);
+    const bootState = await page.evaluate(() => ({
+      bootMode: document.documentElement.dataset.bootMode,
+      bootGpu: document.documentElement.dataset.bootGpu,
+      webgl2Events: window.__webgl2Events,
+    }));
+    assert.equal(bootState.bootMode, 'lofi');
+    assert.equal(bootState.bootGpu, 'none', 'No-WebGL2 /?mode=study must record data-boot-gpu="none"');
+    assert.equal(bootState.webgl2Events.filter((e) => e.created).length, 0);
+    assert.equal(bootState.webgl2Events.length, 2, `Expected single boot probe (2 failed getContext attempts), got ${JSON.stringify(bootState.webgl2Events)}`);
+    assert.deepEqual(heavy3d, [], `No-WebGL2 /?mode=study must download 0 3D assets: ${heavy3d}`);
+
+    // Navigating inside LO-FI clears the notice; Back (popstate) back to /?mode=study restores it
+    await page.locator('.rr-nav-link', { hasText: '关于' }).click();
+    await page.waitForFunction(() => location.pathname === '/about/');
+    assert.equal(await notice.count(), 0, 'Navigating to /about/ must clear no-WebGL2 notice');
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === '/' && location.search === '?mode=study');
+    await notice.waitFor({ state: 'visible' });
+    assert.equal((await notice.innerText()).trim(), EXPECTED_NO_WEBGL2_NOTICE);
+
+    // Passive fallback on / (without ?mode=study) stays quiet
+    await page.goto(`${base}/`, { waitUntil: 'networkidle' });
+    await page.locator('.real-reader-root').waitFor();
+    assert.equal(await notice.count(), 0, 'Passive no-WebGL2 fallback on / must not display notice');
+    assert.deepEqual(heavy3d, [], `Passive no-WebGL2 fallback must download 0 3D assets: ${heavy3d}`);
+    assert.deepEqual(errors, [], `No-WebGL2 /?mode=study errors: ${errors}`);
+  });
+  await withTrackedPage(
+    browser,
+    { viewport: { width: 390, height: 844 }, disableWebGL2: true },
+    async ({ page, errors, heavy3d }) => {
+      await page.goto(`${base}/?mode=study`, { waitUntil: 'networkidle' });
+      const notice = page.locator('.rr-study-notice[role="status"]');
+      await notice.waitFor({ state: 'visible' });
+      assert.equal((await notice.innerText()).trim(), EXPECTED_NO_WEBGL2_NOTICE);
+      assert.deepEqual(heavy3d, [], `Mobile no-WebGL2 /?mode=study must download 0 3D assets: ${heavy3d}`);
+      assert.deepEqual(errors, [], `Mobile no-WebGL2 /?mode=study errors: ${errors}`);
+    },
+  );
+  console.log('12. Cold /?mode=study without WebGL2 shows notice (initial + popstate) & 0 bytes 3D, passive / stays quiet OK');
 
   console.log('ALL PRODUCTION READINESS CHECKS PASSED');
 } finally {

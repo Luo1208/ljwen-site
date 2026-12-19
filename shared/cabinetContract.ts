@@ -14,24 +14,32 @@ export function getCabinetFallbackUrl(source: EntrySource | null | undefined): s
   return source === 'desk' ? CABINET_DESK_RETURN_URL : CABINET_PAPER_RETURN_URL;
 }
 
-const MAIN_SITE_SINGLE_SEGMENTS: ReadonlySet<string> = new Set([
-  'about',
-  'online',
-  'cabinet',
-  'work',
-  'works',
-  'posts',
-  'notes',
+export type MainSiteSectionDoc = 'about' | 'online' | 'cabinet' | 'works' | 'notes';
+export type MainSiteItemDoc = 'work' | 'post';
+
+export type MainSitePathnameMatch =
+  | { kind: 'root' }
+  | { kind: 'section'; doc: MainSiteSectionDoc }
+  | { kind: 'item'; doc: MainSiteItemDoc; slug: string };
+
+const MAIN_SITE_SECTION_DOCS: ReadonlyMap<string, MainSiteSectionDoc> = new Map([
+  ['about', 'about'],
+  ['online', 'online'],
+  ['cabinet', 'cabinet'],
+  ['work', 'works'],
+  ['works', 'works'],
+  ['posts', 'notes'],
+  ['notes', 'notes'],
 ]);
 
-const MAIN_SITE_COLLECTION_SEGMENTS: ReadonlySet<string> = new Set([
-  'work',
-  'works',
-  'posts',
-  'notes',
+const MAIN_SITE_COLLECTION_DOCS: ReadonlyMap<string, MainSiteItemDoc> = new Map([
+  ['work', 'work'],
+  ['works', 'work'],
+  ['posts', 'post'],
+  ['notes', 'post'],
 ]);
 
-function safeDecodeSegment(raw: string): string | null {
+export function safeDecodeSegment(raw: string): string | null {
   try {
     return decodeURIComponent(raw);
   } catch {
@@ -39,8 +47,8 @@ function safeDecodeSegment(raw: string): string | null {
   }
 }
 
-export function isMainSitePathname(pathname: string): boolean {
-  if (!pathname.startsWith('/') || pathname.startsWith('//')) return false;
+export function parseMainSitePathname(pathname: string): MainSitePathnameMatch | null {
+  if (!pathname.startsWith('/') || pathname.startsWith('//')) return null;
 
   let normalized = pathname;
   if (/\/index\.html$/i.test(normalized)) {
@@ -49,22 +57,43 @@ export function isMainSitePathname(pathname: string): boolean {
     normalized = normalized.slice(0, -1);
   }
 
-  if (normalized === '/') return true;
-  if (normalized.endsWith('/')) return false;
+  if (normalized === '/') return { kind: 'root' };
+  if (normalized.endsWith('/')) return null;
 
   const parts = normalized.slice(1).split('/');
   if (parts.length === 1) {
-    return MAIN_SITE_SINGLE_SEGMENTS.has(parts[0]);
+    const doc = MAIN_SITE_SECTION_DOCS.get(parts[0]);
+    return doc ? { kind: 'section', doc } : null;
   }
   if (parts.length === 2) {
     const [head, rawSlug] = parts;
-    if (!MAIN_SITE_COLLECTION_SEGMENTS.has(head) || !rawSlug || /^index\.html$/i.test(rawSlug)) {
-      return false;
+    const doc = MAIN_SITE_COLLECTION_DOCS.get(head);
+    if (!doc || !rawSlug || /^index\.html$/i.test(rawSlug)) {
+      return null;
     }
     const slug = safeDecodeSegment(rawSlug);
-    return slug !== null && slug.length > 0 && slug !== '.' && slug !== '..';
+    if (slug === null || slug.length === 0 || slug === '.' || slug === '..') {
+      return null;
+    }
+    return { kind: 'item', doc, slug };
   }
-  return false;
+  return null;
+}
+
+export function isMainSitePathname(pathname: string): boolean {
+  return parseMainSitePathname(pathname) !== null;
+}
+
+function extractRawPathname(trimmedUrl: string): string {
+  const withoutQueryOrHash = trimmedUrl.split(/[?#]/, 1)[0];
+  if (withoutQueryOrHash.includes('\\')) return '';
+  if (withoutQueryOrHash.startsWith('/')) {
+    return withoutQueryOrHash;
+  }
+  const schemeEnd = withoutQueryOrHash.indexOf('://');
+  if (schemeEnd === -1) return '';
+  const pathStart = withoutQueryOrHash.indexOf('/', schemeEnd + 3);
+  return pathStart === -1 ? '/' : withoutQueryOrHash.slice(pathStart);
 }
 
 export function isMainSiteUrl(urlStr: string | null | undefined, origin: string): boolean {
@@ -72,6 +101,9 @@ export function isMainSiteUrl(urlStr: string | null | undefined, origin: string)
   const trimmedUrl = urlStr.trim();
   if (!trimmedUrl) return false;
   if (!trimmedUrl.startsWith('/') && !/^https?:\/\//i.test(trimmedUrl)) return false;
+
+  const rawPathname = extractRawPathname(trimmedUrl);
+  if (!isMainSitePathname(rawPathname)) return false;
 
   try {
     const parsedOrigin = new URL(origin);

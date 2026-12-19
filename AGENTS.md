@@ -11,6 +11,7 @@
 | 路径 | 职责与不可踩坑边界 |
 | :--- | :--- |
 | `main/` | 主站源码（React 19 + TS + Vite 6 + Three.js）；构建插件自动生成 20 个静态 HTML 路由、`404.html` 与 `.glb.gz` |
+| `shared/` | 仓库根级零依赖共享契约（如 `shared/cabinetContract.ts`），由主站、藏录子站与 Node 单元测试同源导入 |
 | `subsites/<slug>/` | 独立专题子站唯一源码槽位（当前为 `xinggui/`）；`main/public/<slug>/` 为构建派生镜像，**一律改 `subsites/`，勿手工改 `main/public/<slug>/`** |
 | `scripts/` | 顶层工程自动化：守卫门禁、全量构建、开发预览、安全部署 |
 | `.env.deploy` 与 `main/public/audio/vinyl/*.mp3` | 本机私有/版权保留文件，已由 `.gitignore` 拦截不入公开仓，随 `D:\Note\Obsidian\` 整包迁移并参与线上打包 |
@@ -36,7 +37,7 @@
 ```powershell
 pwsh -File scripts/dev.ps1                      # 本地开发预览主站（子站加 -Target xinggui）
 pwsh -File scripts/build-all.ps1                # 全量构建：自动编全部子站并镜像 -> 编主站 -> 跑守卫
-node scripts/check_guardrails.mjs --full        # 隐私/零外链/数据契约 + 主子站双端 tsc 类型检查
+node scripts/check_guardrails.mjs --full        # 隐私/零外链/数据契约 + 主子站双端 tsc 类型检查 + Node 单元测试
 node main/scripts/check-production.mjs          # 模拟无 SPA fallback 静态服的 Playwright 实机验收
 pwsh -File scripts/deploy.ps1                   # 读取 .env.deploy 安全更新远程静态目录并验证 HTTP 200
 ```

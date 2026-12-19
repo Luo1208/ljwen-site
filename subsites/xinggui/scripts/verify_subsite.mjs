@@ -218,7 +218,7 @@ try {
           state.btnBottom <= state.viewportH,
         `[${vp.name} ${stage}] Send CTA (${state.btnTop}..${state.btnBottom}) NOT fully visible in viewport (${state.headerH}..${state.viewportH})`
       );
-      assert.equal(state.returnHref, "/?screen=1&monitor=on&ch=4");
+      assert.equal(state.returnHref, "/?return=cabinet");
       assert.ok(state.returnVisible);
       assert.ok(state.readoutContained, `[${vp.name} ${stage}] readout overflowed/misaligned`);
       return state;
@@ -314,8 +314,8 @@ try {
     const page = await ctx.newPage();
     const audit = attachAuditors(page);
 
-    // 2A. Paper -> #signal -> Moon -> reload -> 返回藏录 (history.back!)
-    await page.goto(`${ORIGIN}/?reading=1&doc=cabinet`, { waitUntil: "networkidle" });
+    // 2A. Paper (/cabinet/) -> #signal -> Moon -> reload -> 返回藏录 (single-step history.back!)
+    await page.goto(`${ORIGIN}/cabinet/`, { waitUntil: "networkidle" });
     await page.waitForSelector("#paper-signal");
     await page.click("#paper-signal");
     await page.waitForURL(/\/xinggui\/\?target=mars-avg&from=paper#signal/);
@@ -325,22 +325,30 @@ try {
     assert.ok(page.url().includes("target=moon") && page.url().includes("from=paper") && page.url().endsWith("#signal"));
     await page.reload({ waitUntil: "networkidle" });
     await page.waitForSelector('[data-testid="return-cabinet-link"]');
+    assert.equal(await page.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/cabinet/");
+    const paperHistoryLen = await page.evaluate(() => window.history.length);
     await page.click('[data-testid="return-cabinet-link"]');
-    await page.waitForURL(/\/\?reading=1&doc=cabinet/);
+    await page.waitForURL((u) => u.pathname === "/cabinet/" && u.search === "");
+    assert.equal(await page.evaluate(() => window.history.length), paperHistoryLen);
     report.navigation.paperSignalBackAfterReload = "PASS";
 
-    // 2B. Desk -> #signal -> 返回藏录 (history.back!)
-    await page.goto(`${ORIGIN}/?screen=1&monitor=on&ch=4`, { waitUntil: "networkidle" });
-    await page.waitForSelector("#desk-signal", { timeout: 15000 });
-    await page.click("#desk-signal");
+    // 2B. Desk (/?return=cabinet -> /) -> #signal -> 返回藏录 (single-step history.back!)
+    await page.goto(`${ORIGIN}/?return=cabinet`, { waitUntil: "domcontentloaded" });
+    await page.locator(".writing-desk:not([inert]) #desk-signal").waitFor({ state: "visible", timeout: 25000 });
+    await page.waitForFunction(() => window.location.pathname === "/" && window.location.search === "");
+    await page.click(".writing-desk:not([inert]) #desk-signal");
     await page.waitForURL(/\/xinggui\/\?target=mars-avg&from=desk#signal/);
     await page.waitForSelector('[data-testid="return-cabinet-link"]');
+    assert.equal(await page.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/?return=cabinet");
+    const deskHistoryLen = await page.evaluate(() => window.history.length);
     await page.click('[data-testid="return-cabinet-link"]');
-    await page.waitForURL(/\/\?screen=1&monitor=on&ch=4/);
+    await page.waitForURL((u) => u.pathname === "/" && u.search === "");
+    await page.locator(".writing-desk:not([inert]) #desk-signal").waitFor({ state: "visible", timeout: 25000 });
+    assert.equal(await page.evaluate(() => window.history.length), deskHistoryLen);
     report.navigation.deskSignalBack = "PASS";
 
     // 2C. Multi-page browsing + Browser Back filter restore
-    await page.goto(`${ORIGIN}/?reading=1&doc=cabinet`, { waitUntil: "networkidle" });
+    await page.goto(`${ORIGIN}/cabinet/`, { waitUntil: "networkidle" });
     await page.click("#paper-signal");
     await page.waitForSelector('[data-testid="signal-lab"]');
     await page.click('[data-testid="nav-catalog"]');
@@ -358,38 +366,42 @@ try {
     await page.waitForSelector('[data-testid="signal-lab"]');
     report.navigation.multiPageBrowserBackRestore = "PASS";
 
-    // 2D. Multi-page one-click Return to Desk Cabinet
-    await page.goto(`${ORIGIN}/?screen=1&monitor=on&ch=4`, { waitUntil: "networkidle" });
-    await page.waitForSelector("#desk-signal", { timeout: 15000 });
-    await page.click("#desk-signal");
+    // 2D. Multi-page one-click Return to Desk Cabinet (via /?return=cabinet -> cleaned /)
+    await page.goto(`${ORIGIN}/?return=cabinet`, { waitUntil: "domcontentloaded" });
+    await page.locator(".writing-desk:not([inert]) #desk-signal").waitFor({ state: "visible", timeout: 25000 });
+    await page.click(".writing-desk:not([inert]) #desk-signal");
     await page.waitForSelector('[data-testid="signal-lab"]');
     await page.click('[data-testid="nav-catalog"]');
     await page.waitForSelector('[data-testid="catalog-page"]');
+    assert.equal(await page.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/?return=cabinet");
     await page.click('[data-testid="return-cabinet-link"]');
-    await page.waitForURL(/\/\?screen=1&monitor=on&ch=4/);
+    await page.waitForURL((u) => u.pathname === "/");
+    await page.locator(".writing-desk:not([inert]) #desk-signal").waitFor({ state: "visible", timeout: 25000 });
+    await page.waitForFunction(() => window.location.pathname === "/" && window.location.search === "");
     report.navigation.multiPageDirectReturnToDesk = "PASS";
 
     // 2E-2H: standalone, from=desk, malicious URL, new tab
     const soloPage = await ctx.newPage();
     await soloPage.goto(`${ORIGIN}/xinggui/`, { waitUntil: "networkidle" });
     await soloPage.waitForSelector('[data-testid="atlas-page"]');
-    assert.equal(await soloPage.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/?reading=1&doc=cabinet");
+    assert.equal(await soloPage.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/cabinet/");
     await soloPage.close();
 
     const evilPage = await ctx.newPage();
     await evilPage.goto(`${ORIGIN}/xinggui/?from=https://evil.example`, { waitUntil: "networkidle" });
-    assert.equal(await evilPage.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/?reading=1&doc=cabinet");
+    assert.equal(await evilPage.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/cabinet/");
     await evilPage.close();
 
-    await page.goto(`${ORIGIN}/?reading=1&doc=cabinet`, { waitUntil: "networkidle" });
+    await page.goto(`${ORIGIN}/cabinet/`, { waitUntil: "networkidle" });
     const [newTab] = await Promise.all([
       ctx.waitForEvent("page"),
       page.click("#paper-signal", { modifiers: ["Control"] }),
     ]);
     await newTab.waitForLoadState("networkidle");
     assert.equal(await newTab.evaluate(() => window.history.length), 1);
+    assert.equal(await newTab.getAttribute('[data-testid="return-cabinet-link"]', "href"), "/cabinet/");
     await newTab.click('[data-testid="return-cabinet-link"]');
-    await newTab.waitForURL(/\/\?reading=1&doc=cabinet/);
+    await newTab.waitForURL((u) => u.pathname === "/cabinet/" && u.search === "");
     await newTab.close();
     report.navigation.standaloneEvilAndNewTab = "PASS";
 

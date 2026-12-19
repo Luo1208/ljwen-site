@@ -4,7 +4,6 @@ import {
   READER_THEME_STORAGE_KEY,
   buildReaderUrl,
   buildStudyReturnUrl,
-  parseReturnIntent,
   resolveNavigation,
   type BootGpuState,
   type ReaderDocKind,
@@ -17,7 +16,6 @@ export {
   READER_THEME_STORAGE_KEY,
   buildReaderUrl,
   buildStudyReturnUrl,
-  parseReturnIntent,
 };
 export type {
   BootGpuState,

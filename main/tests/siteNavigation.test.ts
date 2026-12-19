@@ -13,15 +13,14 @@ import {
   parseReturnIntent,
   planBootHead,
   resolveNavigation,
+  shouldShowNoWebGL2Notice,
 } from '../src/lib/siteNavigation.ts';
 
 describe('siteNavigation: clean paths, trailing slashes & /index.html', () => {
-  it('returns null for root paths so dual-mode resolution continues', () => {
+  it('returns null ONLY for canonical root paths (/ and /index.html) so dual-mode resolution continues', () => {
     assert.equal(parseCleanPathRoute('/'), null);
-    assert.equal(parseCleanPathRoute(''), null);
     assert.equal(parseCleanPathRoute('/index.html'), null);
     assert.equal(parseCleanPathRoute('/INDEX.HTML'), null);
-    assert.equal(parseCleanPathRoute('///'), null);
   });
 
   it('parses canonical 1-segment section routes with or without trailing slash or /index.html', () => {
@@ -86,8 +85,24 @@ describe('siteNavigation: malformed %, extra segments & unknown non-root paths',
     }
   });
 
-  it('resolves extra segments, 3+ segments, empty inner segments & unknown paths to LO-FI not-found', () => {
+  it('resolves malformed root/slash variants, dot segments, extra segments, 3+ segments & unknown paths to LO-FI not-found', () => {
     for (const invalidPath of [
+      '',
+      'about',
+      '/index.html/',
+      '/INDEX.HTML/',
+      '/index.html/index.html',
+      '//',
+      '///',
+      '//about/',
+      '/about//',
+      '/about//index.html',
+      '/work/index.html/',
+      '/work/index.html/index.html',
+      '/posts/./',
+      '/posts/../',
+      '/posts/%2e/',
+      '/posts/%2e%2e/',
       '/about/foo',
       '/cabinet/bar/',
       '/online/baz/index.html',
@@ -104,22 +119,37 @@ describe('siteNavigation: malformed %, extra segments & unknown non-root paths',
     }
   });
 
-  it('never falls through into HI-FI or probes GPU on unknown/malformed non-root paths', () => {
+  it('never falls through into HI-FI or probes GPU on malformed root/slash or unknown non-root paths', () => {
     const mustNotProbe = () => {
       throw new Error('GPU probe must not run for non-root paths');
     };
-    for (const pathname of ['/posts/%E0%A4%A/', '/about/foo', '/posts/a/b', '/unknown/']) {
-      assert.deepEqual(
-        resolveNavigation({
-          pathname,
-          search: '?mode=study',
-          viewportWidth: 1440,
-          isDev: false,
-          gpu: mustNotProbe,
-        }),
-        { active: true, doc: 'not-found' },
-        pathname,
-      );
+    for (const pathname of [
+      '/index.html/',
+      '///',
+      '//about/',
+      '/about//',
+      '/work/index.html/',
+      '/posts/./',
+      '/posts/../',
+      '/posts/%E0%A4%A/',
+      '/about/foo',
+      '/posts/a/b',
+      '/unknown/',
+    ]) {
+      for (const search of ['', '?mode=study', '?return=cabinet']) {
+        assert.deepEqual(
+          resolveNavigation({
+            pathname,
+            search,
+            viewportWidth: 1440,
+            isDev: false,
+            gpu: mustNotProbe,
+          }),
+          { active: true, doc: 'not-found' },
+          `${pathname}${search}`,
+        );
+      }
+      assert.equal(parseReturnIntent(pathname, '?return=cabinet'), null, pathname);
     }
   });
 });
@@ -274,6 +304,64 @@ describe('siteNavigation: dual-mode viewport & GPU priority matrix', () => {
       resolveNavigation({ pathname: '/', search: '?mode=study', viewportWidth: 1440, isDev: false, gpu: 'none' }),
       { active: true, doc: 'home', fallbackReason: 'no-webgl2' },
     );
+  });
+
+  it('signals explicit no-WebGL2 notice ONLY when ?mode=study falls back due to no-webgl2', () => {
+    const desktopExplicit = resolveNavigation({
+      pathname: '/',
+      search: '?mode=study',
+      viewportWidth: 1440,
+      isDev: false,
+      gpu: 'none',
+    });
+    assert.equal(shouldShowNoWebGL2Notice(desktopExplicit, '?mode=study'), true);
+
+    const mobileExplicit = resolveNavigation({
+      pathname: '/',
+      search: '?mode=study',
+      viewportWidth: 390,
+      isDev: false,
+      gpu: 'none',
+    });
+    assert.equal(shouldShowNoWebGL2Notice(mobileExplicit, '?mode=study'), true);
+
+    // Passive fallback without ?mode=study stays quiet
+    const passiveRoot = resolveNavigation({
+      pathname: '/',
+      search: '',
+      viewportWidth: 1440,
+      isDev: false,
+      gpu: 'none',
+    });
+    assert.equal(shouldShowNoWebGL2Notice(passiveRoot, ''), false);
+
+    // Entering HI-FI via ?mode=study (sw or hw) never shows notice
+    const studySw = resolveNavigation({
+      pathname: '/',
+      search: '?mode=study',
+      viewportWidth: 1440,
+      isDev: false,
+      gpu: 'sw',
+    });
+    assert.equal(shouldShowNoWebGL2Notice(studySw, '?mode=study'), false);
+
+    // Explicit reading or non-root clean route with ?mode=study does not show no-webgl2 notice
+    const nonRoot = resolveNavigation({
+      pathname: '/about/',
+      search: '?mode=study',
+      viewportWidth: 1440,
+      isDev: false,
+      gpu: 'none',
+    });
+    assert.equal(shouldShowNoWebGL2Notice(nonRoot, '?mode=study'), false);
+    const explicitReading = resolveNavigation({
+      pathname: '/',
+      search: '?reading=1&mode=study',
+      viewportWidth: 1440,
+      isDev: false,
+      gpu: 'none',
+    });
+    assert.equal(shouldShowNoWebGL2Notice(explicitReading, '?reading=1&mode=study'), false);
   });
 });
 

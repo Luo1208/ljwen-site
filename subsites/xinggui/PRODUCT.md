@@ -27,5 +27,5 @@ Deliver **星轨手记 · OrbitManual** (`空想阁 · 藏录` deep-space compan
 
 - Brand name: **星轨手记 · OrbitManual**
 - Zero external CDN or Google Fonts requests; 100% self-hosted WOFF2 fonts & local WebP assets under `/xinggui/`.
-- Deterministic `返回藏录` return contract (`from=desk` → `/?screen=1&monitor=on&ch=4`, `from=paper` or default → `/?reading=1&doc=cabinet`, `window.history.back()` only on verified same-tab direct arrival from main site).
+- Deterministic `返回藏录` return contract (shared via `shared/cabinetContract.ts`: `from=desk` → `/?return=cabinet`, `from=paper` or default/invalid → `/cabinet/`, `window.history.back()` only on verified same-tab direct arrival from a whitelisted main-site route including `/` and `/cabinet/`).
 - WCAG 2.1 AA contrast (`>= 4.5:1`), full keyboard support (`:focus-visible`, WASD/Arrow keys, Escape), `prefers-reduced-motion` compliance, and 0px horizontal overflow across `1440 / 1280 / 768 / 390 / 320`.

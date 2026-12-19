@@ -48,31 +48,14 @@ try {
   Pop-Location
 }
 
-Write-Host "`n=== Running Node unit tests ===" -ForegroundColor Cyan
+Write-Host "`n=== Running Node unit tests & guardrails ===" -ForegroundColor Cyan
 Push-Location $Root
 try {
-  $unitTests = @()
-  foreach ($testRoot in @((Join-Path $MainDir 'tests'), (Join-Path $Root 'shared'))) {
-    if (Test-Path $testRoot) {
-      $unitTests += Get-ChildItem -Path $testRoot -Recurse -File | Where-Object { $_.Name -match '\.test\.(ts|mjs)$' } | ForEach-Object { $_.FullName }
-    }
-  }
-  if ($unitTests.Count -eq 0) { throw "No Node unit tests found under main/tests/ or shared/" }
-  node --test @unitTests
-  if ($LASTEXITCODE -ne 0) { throw "Node unit tests failed" }
+  $guardrailFlag = if ($SkipGuardrails) { '--tests-only' } else { '--with-tests' }
+  node scripts/check_guardrails.mjs $guardrailFlag
+  if ($LASTEXITCODE -ne 0) { throw "Node unit tests or guardrails failed" }
 } finally {
   Pop-Location
-}
-
-if (-not $SkipGuardrails) {
-  Write-Host "`n=== Running deterministic guardrails ===" -ForegroundColor Cyan
-  Push-Location $Root
-  try {
-    node scripts/check_guardrails.mjs
-    if ($LASTEXITCODE -ne 0) { throw "Guardrails failed" }
-  } finally {
-    Pop-Location
-  }
 }
 
 Write-Host "`n[DONE] Full workspace build succeeded -> main/dist/" -ForegroundColor Green
