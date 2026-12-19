@@ -869,7 +869,7 @@ body,
 
 .threshold-slow-hint {
   margin-top: 8px;
-  font: 400 13px/1.6 'Noto Sans SC', system-ui, sans-serif;
+  font: 400 13px/1.6 'Noto Serif SC', Georgia, serif;
   color: rgba(238, 229, 215, 0.86);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.72);
   text-align: center;

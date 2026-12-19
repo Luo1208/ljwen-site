@@ -1112,6 +1112,7 @@ export class StudySceneEngine {
       this.tomorrowWaybillMat.needsUpdate = true;
     }
     this.updateVinylLabelVisual();
+    this.antiqueClockCanvas.repaintFace();
     this.updateClockVisuals(true);
     this.wakeActivity();
   }

@@ -83,6 +83,7 @@ export class AntiqueClockDialCanvas {
   public readonly texture: THREE.CanvasTexture;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly baseCanvas: HTMLCanvasElement;
+  private facePainted = false;
   private lastKey = '';
 
   constructor(maxAnisotropy: number) {
@@ -93,7 +94,6 @@ export class AntiqueClockDialCanvas {
     this.baseCanvas = document.createElement('canvas');
     this.baseCanvas.width = 512;
     this.baseCanvas.height = 512;
-    this.paintStaticFace();
 
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.flipY = false;
@@ -101,7 +101,12 @@ export class AntiqueClockDialCanvas {
     this.texture.anisotropy = Math.min(8, maxAnisotropy);
     this.texture.minFilter = THREE.LinearMipmapLinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
-    this.render(beijingDate());
+  }
+
+  public repaintFace(): void {
+    this.paintStaticFace();
+    this.facePainted = true;
+    this.lastKey = '';
   }
 
   private paintStaticFace(): void {
@@ -191,6 +196,11 @@ export class AntiqueClockDialCanvas {
     const key = `${h}:${m}:${s}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
+
+    if (!this.facePainted) {
+      this.paintStaticFace();
+      this.facePainted = true;
+    }
 
     const ctx = this.ctx;
     const S = 512;
@@ -507,7 +517,6 @@ export class KeyboardOledCanvas {
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.flipY = false;
     this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.render(0, beijingTime());
   }
 
   public render(keyCount: number, clockOrTag = beijingTime(), vinylSpinning = false): void {
