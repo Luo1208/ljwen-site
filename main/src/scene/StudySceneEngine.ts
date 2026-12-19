@@ -2804,7 +2804,12 @@ export class StudySceneEngine {
     this.enteredAt = performance.now();
     this.entryComplete = true;
     this.firstLightPending = true;
+    this.desiredLampOn = true;
+    this.snapWarmOnReady = false;
     this.lampTarget = 1.0;
+    if (!this.warmLightingReady) {
+      void this.ensureWarmLighting();
+    }
     this.seating = !this.reducedMotion;
     this.panOffset.set(0, 0);
     this.targetPanOffset.set(0, 0);
@@ -2834,6 +2839,8 @@ export class StudySceneEngine {
     this.unlockMonitor();
     this.entryComplete = false;
     this.station = 'overview';
+    this.desiredLampOn = false;
+    this.snapWarmOnReady = false;
     this.lampTarget = 0.0;
     this.lampMix = 0.0;
     this.seating = false;
@@ -3326,15 +3333,13 @@ export class StudySceneEngine {
     this.cancelWalkieTalkieShow();
     const next = !this.desiredLampOn;
     this.desiredLampOn = next;
+    this.snapWarmOnReady = false;
     if (next) {
-      if (this.warmLightingReady) {
-        this.lampTarget = 1.0;
-      } else {
-        this.snapWarmOnReady = false;
+      this.lampTarget = 1.0;
+      if (!this.warmLightingReady) {
         void this.ensureWarmLighting();
       }
     } else {
-      this.snapWarmOnReady = false;
       this.lampTarget = 0.0;
     }
     this.wakeActivity();

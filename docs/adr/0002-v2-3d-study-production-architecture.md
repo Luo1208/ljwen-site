@@ -10,7 +10,7 @@ Supersedes: [ADR-0001](0001-personal-site-dual-mode-and-static-hosting.md) 中�
    - 桌面 `>= 960px` 且具备硬件 WebGL2 时进入跨界入室（`ThresholdEntry`）并加载 3D 书房；
    - 移动端 `< 960px`、直达内容深链、或无 WebGL2 / 软渲染器（SwiftShader、llvmpipe 等）设备零等待进入暖棉纸 `RealPaperReader`（LO-FI），**0 字节下载 Three.js 与 3D 资产**，`<head>` 首屏微脚本杜绝暗色闪屏。
 3. **弱网流式传输与生产容错防线**：
-   - 构建期自动预压缩 `.glb.gz`，客户端经 4 并发退避重试队列（`resilientFetch.ts`）+ 原生 `DecompressionStream('gzip')` 流式解压（模型线上传输由 9.06 MB 压降至 6.10 MB）；
+   - 构建期自动预压缩 `.glb.gz` 并继承源 `.glb` 时间戳，经原生刻字/近景贴图尺寸保真优化与 Meshopt 打包后，三层模型线上传输由 9.06 MB 压降至 4.69 MB；客户端经 4 并发退避重试队列（`resilientFetch.ts`）+ 原生 `DecompressionStream('gzip')` 流式解压，并将暖光贴图/HDRI 与非首屏 Canvas 字体延后至入室就绪后加载，消除首屏带宽争抢；
    - 接入 `webglcontextlost` 优雅恢复提示、15 秒慢网切换纸本提示、WebGL2 PBO 异步角标测光与完整 A4 `@media print` 样式；开发试演条严格限定在 `import.meta.env.DEV`。
 4. **静态多页兼容入口 + 可扩展子站槽位**：
    - Vite 构建插件自动生成 `/about/`、`/work/`、`/work/<slug>/`、`/posts/`、`/posts/<slug>/`、`/cabinet/`、`/online/` 静态 `index.html` 与定制 `/404.html`，在纯静态 Caddy `file_server` 下零服务端重写即可直达；
