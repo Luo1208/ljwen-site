@@ -22,13 +22,7 @@
 
 ## Pull Requests 作为需求入口（PRs as a triage surface）
 
-**PRs as a request surface: no.** _（若未来本仓接收外部 PR 并纳入分诊队列，可改为 `yes`。）_
-
-开启后，PR 按与议题相同的标签和状态流转，使用 `gh pr` 对应命令：
-
-- **读取 PR**：`gh pr view <number>`，随后 `gh pr view <number> --comments` 与 `gh pr diff <number>`。
-- **列出外部待分诊 PR**：`gh api --paginate 'repos/{owner}/{repo}/pulls?state=open' --jq '.[] | select(.author_association | IN("OWNER","MEMBER","COLLABORATOR") | not) | {number, title, author: .user.login, author_association, labels: [.labels[].name]}'`。
-- **评论 / 标签 / 关闭**：`gh pr comment`、`gh pr edit --add-label` / `--remove-label`、`gh pr close`。
+**PRs as a request surface: no.** _（若未来本仓接收外部 PR 并纳入分诊队列，改为 `yes` 并按 `gh pr` 常规工作流分诊。）_
 
 GitHub 的 Issue 与 PR 共用同一编号空间，遇到裸编号 `#42` 时先尝试 `gh pr view 42`，再回落 `gh issue view 42`。
 
@@ -48,5 +42,5 @@ GitHub 的 Issue 与 PR 共用同一编号空间，遇到裸编号 `#42` 时先�
 - **子决策票（Child ticket）**：作为 GitHub 子议题挂载到地图 Issue 下（见上方「建立父子议题关系」；若不支持子议题，则在地图正文维护任务列表并在子票顶部写 `Part of #<map>`）。标签仅使用 `wayfinder:<type>`（`research` / `prototype` / `grilling` / `task`）。认领后指派给驱动该票的开发者。
 - **阻塞依赖（Blocking）**：采用上方 GitHub 原生议题依赖。
 - **前沿查询（Frontier query）**：列出地图下所有未关闭的子议题，剔除存在未关闭前置阻塞（见「统计未关闭的前置阻塞数」）或已有负责人（assignee）的票据；按地图中的顺序优先取第一张。
-- **认领（Claim）**：开始任何调研或对话前，先执行 `gh issue edit <n> --add-assignee @me`。
+- **认领（Claim）**：开始任何调研或对话前，先执行 `gh issue edit <n> --add-assignee "@me"`（`pwsh` 会把裸 `@me` 解析为 splatting，务必加引号）。
 - **结票（Resolve）**：先用 `gh issue comment <n> --body "<answer>"` 记录完整结论与产物链接，再 `gh issue close <n>`，随后在地图 Issue 的 `## Decisions so far` 中追加一条带标题链接的单行摘要。

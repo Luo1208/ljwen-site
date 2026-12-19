@@ -4,9 +4,10 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
+import { loadPlaywright } from '../../scripts/resolve-playwright.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { chromium } = loadPlaywright();
 const config = require('./pw-webgl-config.json').browser;
 
 const DIST = resolve(import.meta.dirname, '..', 'dist');

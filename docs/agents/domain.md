@@ -8,29 +8,7 @@
 - **[docs/adr/](../adr/)**：阅读与当前改动区域相关的架构决策记录（当前生效基线为 [ADR-0001](../adr/0001-personal-site-dual-mode-and-static-hosting.md) 与 [ADR-0002](../adr/0002-v2-3d-study-production-architecture.md)）。
 - **根目录 [CODING_STANDARDS.md](../../CODING_STANDARDS.md)**：手记、造物、藏录子站扩展契约、本地字体裁剪与发布门禁规范。
 
-若未来在某个局部范围内相关领域文件尚未建立，**静默推进即可**，不要提前要求铺设空壳文件；术语与架构决策在落定瞬间由 `/domain-modeling` 按需写入。
-
-## 目录结构（File structure）
-
-单上下文仓库布局：
-
-```text
-/
-├── AGENTS.md
-├── CLAUDE.md
-├── CODING_STANDARDS.md
-├── GLOSSARY.md
-├── docs/
-│   ├── adr/
-│   │   ├── 0001-personal-site-dual-mode-and-static-hosting.md
-│   │   └── 0002-v2-3d-study-production-architecture.md
-│   └── agents/
-│       ├── domain.md
-│       └── issue-tracker.md
-├── main/
-├── subsites/
-└── scripts/
-```
+领域文档位置固定为根目录 `GLOSSARY.md` 与 `docs/adr/`。
 
 ## 严格沿用术语表词汇（Use the glossary's vocabulary）
 

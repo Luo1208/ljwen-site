@@ -7,7 +7,7 @@
  *   node scripts/check_guardrails.mjs              # fast check (pre-commit hook)
  *   node scripts/check_guardrails.mjs --with-tests # fast check + Node unit tests
  *   node scripts/check_guardrails.mjs --tests-only # Node unit tests only
- *   node scripts/check_guardrails.mjs --full       # fast check + TypeScript typechecks + Node unit tests
+ *   node scripts/check_guardrails.mjs --full       # fast check + TypeScript typechecks + project lint + Node unit tests
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -41,7 +41,7 @@ const MAX_TRACKED_BYTES = 10 * 1024 * 1024; // 10 MB single-file ceiling
 const PRIVATE_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const PHONE_RE = /(?<!\d)1[3-9]\d{9}(?!\d)/;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const LOCAL_USER_PATH_RE = /(?:[A-Za-z]:\\Users\\[^\\\s"'`]+|[A-Za-z]:\/Users\/[^/\s"'`]+|AI_agent[\\/]网站设计)/i;
+const LOCAL_USER_PATH_RE = /(?:[A-Za-z]:[\\/](?:Users|nvm4w|Program Files|Note)[\\/][^\s"'`]+|AI_agent[\\/]网站设计)/i;
 const PUBLIC_CDN_RE = /https?:\/\/(?:fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com)/i;
 const PUBLIC_IPV4_RE = /\b(?!(?:127\.0\.0\.1|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+))(?:\d{1,3}\.){3}\d{1,3}\b/g;
 
@@ -214,9 +214,47 @@ if (RUN_GUARDRAILS) {
     subsiteDirs.length > 0 && badSubsites.length === 0,
     `Subsite slots valid (${subsiteDirs.join(', ')})`,
   );
+
+  // Mechanical check: any Vite project importing shared/ must configure server.fs.allow
+  const SHARED_IMPORT_RE = /(?:from|import)\s*\(?\s*['"][^'"]*shared\//;
+  const FS_ALLOW_RE = /fs\s*:\s*\{[\s\S]*?allow\s*:/;
+  const missingFsAllow = [];
+
+  function importsShared(dir) {
+    if (!existsSync(dir)) return false;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (importsShared(full)) return true;
+      } else if (/\.(?:ts|tsx|js|mjs)$/.test(entry.name)) {
+        if (SHARED_IMPORT_RE.test(readFileSync(full, 'utf8'))) return true;
+      }
+    }
+    return false;
+  }
+
+  const viteProjects = [
+    { label: 'main/', dir: path.join(ROOT, 'main') },
+    ...subsiteDirs.map((name) => ({ label: `subsites/${name}/`, dir: path.join(subsitesDir, name) })),
+  ];
+  for (const proj of viteProjects) {
+    if (!importsShared(path.join(proj.dir, 'src'))) continue;
+    const viteCfg = path.join(proj.dir, 'vite.config.ts');
+    const cfgText = existsSync(viteCfg) ? readFileSync(viteCfg, 'utf8') : '';
+    if (!FS_ALLOW_RE.test(cfgText)) {
+      missingFsAllow.push(proj.label);
+    }
+  }
+  check(
+    missingFsAllow.length === 0,
+    `Vite projects importing shared/ declare server.fs.allow (${missingFsAllow.length} missing)`,
+  );
+  if (missingFsAllow.length) {
+    failures.push(`  Add server.fs.allow to vite.config.ts in: ${missingFsAllow.join(', ')}`);
+  }
 }
 
-// 4. Optional --full TypeScript typecheck across main + all subsites
+// 4. Optional --full TypeScript typecheck & project lint across main + all subsites
 if (RUN_TSC) {
   function runLocalTsc(projectDir, args, label) {
     const tscBin = path.join(projectDir, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -231,9 +269,29 @@ if (RUN_TSC) {
       check(false, `TypeScript typecheck failed in ${label}: ${err.stdout?.toString() || err.message}`);
     }
   }
+  function runProjectLint(projectDir, label) {
+    const pkgPath = path.join(projectDir, 'package.json');
+    if (!existsSync(pkgPath)) return;
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    if (!pkg.scripts?.lint) return;
+    try {
+      execFileSync('npm', ['run', 'lint'], {
+        cwd: projectDir,
+        shell: process.platform === 'win32',
+        stdio: 'pipe',
+      });
+      check(true, `Lint passed: ${label}`);
+    } catch (err) {
+      const output = [err.stdout?.toString(), err.stderr?.toString()].filter(Boolean).join('\n') || err.message;
+      check(false, `Lint failed in ${label}:\n${output}`);
+    }
+  }
   runLocalTsc(path.join(ROOT, 'main'), ['--noEmit'], 'main/');
+  runProjectLint(path.join(ROOT, 'main'), 'main/');
   for (const name of subsiteDirs) {
-    runLocalTsc(path.join(subsitesDir, name), ['-b', '--noEmit'], `subsites/${name}/`);
+    const dir = path.join(subsitesDir, name);
+    runLocalTsc(dir, ['-b', '--noEmit'], `subsites/${name}/`);
+    runProjectLint(dir, `subsites/${name}/`);
   }
 }
 

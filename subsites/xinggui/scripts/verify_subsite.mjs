@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { loadPlaywright } from "../../../scripts/resolve-playwright.mjs";
 
-const require = createRequire(import.meta.url);
-const pwPath =
-  process.env.PLAYWRIGHT_PATH ||
-  "C:/nvm4w/nodejs/node_modules/@playwright/cli/node_modules/playwright";
-const { chromium } = require(pwPath);
+const { chromium } = loadPlaywright();
 
 const ORIGIN = process.env.XINGGUI_ORIGIN || "http://127.0.0.1:4393";
 const SHOTS_DIR = process.env.XINGGUI_SHOTS_DIR || "";
@@ -650,6 +646,8 @@ try {
       const imgs = [...document.querySelectorAll("#catalog article img")];
       return imgs.map((img) => ({
         src: img.getAttribute("src"),
+        currentSrc: img.currentSrc,
+        hasSrcset: Boolean(img.getAttribute("srcset")),
         complete: img.complete,
         natW: img.naturalWidth,
         natH: img.naturalHeight,
@@ -660,9 +658,22 @@ try {
     assert.equal(imgAudit.length, 18);
     for (const im of imgAudit) {
       assert.ok(im.src?.startsWith("/xinggui/images/"));
-      assert.ok(im.complete && im.natW > 0);
-      assert.equal(im.natW, im.attrW);
-      assert.equal(im.natH, im.attrH);
+      assert.ok(im.complete && im.natW > 0 && im.natH > 0);
+      assert.ok(im.attrW > 0 && im.attrH > 0);
+      // Responsive srcset+sizes reports density-corrected naturalWidth/naturalHeight in Chromium
+      // (e.g. 427x279 for a 1080x706 plate in a 427px slot).
+      if (im.hasSrcset || im.currentSrc.includes("/images/preview/")) {
+        assert.ok(im.natW <= im.attrW, `Decoded image wider than attrW: ${im.currentSrc} (${im.natW} > ${im.attrW})`);
+        const natRatio = im.natW / im.natH;
+        const attrRatio = im.attrW / im.attrH;
+        assert.ok(
+          Math.abs(natRatio - attrRatio) < 0.05,
+          `Aspect ratio mismatch: ${im.currentSrc} (${natRatio.toFixed(3)} vs ${attrRatio.toFixed(3)})`,
+        );
+      } else {
+        assert.equal(im.natW, im.attrW);
+        assert.equal(im.natH, im.attrH);
+      }
     }
     report.images = { total: 18, loaded: 18, dimMatches: 18 };
 
