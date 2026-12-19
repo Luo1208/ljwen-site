@@ -93,8 +93,6 @@ export class LivingRainWindowSystem {
   private simAccum = 0;
   private trailInitialized = false;
   private exteriorInitialized = false;
-  private lastParallaxX = Number.NaN;
-  private lastParallaxY = Number.NaN;
   private readonly drawSize = new THREE.Vector2();
 
   constructor(
@@ -104,9 +102,10 @@ export class LivingRainWindowSystem {
     viewportW: number,
     viewportH: number,
   ) {
-    // --- 1. Native-plate-capped Exterior RT (vista plate is 1024x576) ---
-    const rtW = Math.max(640, Math.min(1024, Math.round(viewportW * 0.72)));
-    const rtH = Math.max(360, Math.min(576, Math.round(viewportH * 0.72)));
+    // --- 1. Aspect-matched Exterior RT (uniform scale prevents vertical/horizontal stretching) ---
+    const scale = Math.min(0.82, 1280 / Math.max(1, viewportW), 800 / Math.max(1, viewportH));
+    const rtW = Math.max(512, Math.round(viewportW * scale));
+    const rtH = Math.max(320, Math.round(viewportH * scale));
     this.exteriorRT = new THREE.WebGLRenderTarget(rtW, rtH, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -223,7 +222,7 @@ export class LivingRainWindowSystem {
         void main() {
           vec2 baseUv = clamp(vUv, 0.006, 0.994);
           float depth = texture2D(uDepth, baseUv).r;
-          vec2 sampleUv = clamp(baseUv + uParallax * (depth - 0.42) * 0.026, 0.004, 0.996);
+          vec2 sampleUv = clamp(baseUv + uParallax * vec2(0.018, 0.006) * (depth - 0.42), 0.004, 0.996);
 
           vec3 vista = texture2D(uVista, sampleUv).rgb;
           vista = pow(max(vista, vec3(0.0)), vec3(1.22)) * vec3(0.86, 0.94, 1.12) * 0.90;
@@ -883,8 +882,9 @@ export class LivingRainWindowSystem {
   }
 
   public resize(viewportW: number, viewportH: number): void {
-    const rtW = Math.max(640, Math.min(1024, Math.round(viewportW * 0.72)));
-    const rtH = Math.max(360, Math.min(576, Math.round(viewportH * 0.72)));
+    const scale = Math.min(0.82, 1280 / Math.max(1, viewportW), 800 / Math.max(1, viewportH));
+    const rtW = Math.max(512, Math.round(viewportW * scale));
+    const rtH = Math.max(320, Math.round(viewportH * scale));
     this.exteriorRT.setSize(rtW, rtH);
     this.exteriorInitialized = false;
   }
@@ -900,7 +900,6 @@ export class LivingRainWindowSystem {
     parallaxY: number,
     reducedMotion: boolean,
     windowVisible = true,
-    highCadence = false,
   ): void {
     const time = reducedMotion ? 0 : elapsed;
     const pX = reducedMotion ? 0 : parallaxX;
@@ -954,20 +953,13 @@ export class LivingRainWindowSystem {
       renderer.render(this.trailScene, this.dropCam);
     }
 
-    const parallaxChanged =
-      !Number.isFinite(this.lastParallaxX) ||
-      Math.abs(pX - this.lastParallaxX) + Math.abs(pY - this.lastParallaxY) > 0.004;
-    const needsExteriorRender =
-      !this.exteriorInitialized || highCadence || needsDropRender || parallaxChanged;
-    if (needsExteriorRender) {
-      this.lastParallaxX = pX;
-      this.lastParallaxY = pY;
-      this.exteriorInitialized = true;
-      renderer.autoClear = true;
-      renderer.setRenderTarget(this.exteriorRT);
-      renderer.clear();
-      renderer.render(this.exteriorScene, camera);
-    }
+    // Keep exteriorRT synchronized with the live camera every frame when visible
+    // (only 4 draw calls; glassMat samples uExterior in screen space).
+    this.exteriorInitialized = true;
+    renderer.autoClear = true;
+    renderer.setRenderTarget(this.exteriorRT);
+    renderer.clear();
+    renderer.render(this.exteriorScene, camera);
 
     renderer.setRenderTarget(prevTarget);
     renderer.autoClear = prevAutoClear;

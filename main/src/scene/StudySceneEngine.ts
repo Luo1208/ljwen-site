@@ -408,7 +408,6 @@ const WINDOW_HIDDEN_STATIONS = new Set<StationId>([
   'pinboard', 'photo-huashan', 'tomorrow-box', 'bench', 'cipher',
   'trophy-alhilm', 'trophy-ballon', 'trophy-bike',
 ]);
-const DPR_TIERS = [1.5, 1.25, 1.0] as const;
 
 export class StudySceneEngine {
   private readonly container: HTMLElement;
@@ -438,6 +437,8 @@ export class StudySceneEngine {
   private stickyTodos: StickyTodoItem[] = INITIAL_STICKY_TODOS.map((item) => ({ ...item }));
   private stickyHoveredRow = -1;
 
+  private folioRoot: THREE.Object3D | null = null;
+  private folioBaseZ = 0;
   private folioSheetMat: THREE.MeshStandardMaterial | null = null;
   private folioCopiedTimer = 0;
   private folioHoveredZone: 'email' | 'github' | null = null;
@@ -758,13 +759,6 @@ export class StudySceneEngine {
   private preGateGlbBytes = 0;
   private postGateBytes = 0;
   private canvasRect: DOMRect | null = null;
-  private activeFrameCount = 0;
-  private activeFrameEma = 16.7;
-  private slowFrameStreak = 0;
-  private fastFrameStreak = 0;
-  private lastDprChangeMs = 0;
-  private maxDpr = 1.5;
-  private currentDpr = 1.5;
   private readonly _camFwd = new THREE.Vector3();
   private readonly _camDown = new THREE.Vector3();
   private readonly _tmpVecA = new THREE.Vector3();
@@ -778,7 +772,7 @@ export class StudySceneEngine {
   private onMotionPreference = () => {
     this.reducedMotion = this.motionPreference.matches;
   };
-  private expectedPreGateBytes = import.meta.env.DEV ? 7_600_000 : 4_750_000;
+  private expectedPreGateBytes = import.meta.env.DEV ? 8_400_000 : 5_500_000;
   private loadStage = '加载高写实 Cycles 双光影书房…';
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
@@ -789,9 +783,7 @@ export class StudySceneEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.maxDpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    this.currentDpr = this.maxDpr;
-    const dpr = this.currentDpr;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -2142,6 +2134,8 @@ export class StudySceneEngine {
     // 5. Correspondence Folio (Pure 3D cotton Reply Card: zoom in, click email box to copy, click GitHub box to open!)
     const folioRoot = root.getObjectByName('Hero_Folio_Root');
     if (folioRoot) {
+      this.folioRoot = folioRoot;
+      this.folioBaseZ = folioRoot.position.z;
       this.interactives.push({
         id: 'correspondence-folio',
         label: '桌上的明信片',
@@ -3775,18 +3769,6 @@ export class StudySceneEngine {
     this.canvasRect = this.renderer.domElement.getBoundingClientRect();
   };
 
-  private applyPixelRatio(nextDpr: number): void {
-    const clamped = Math.min(this.maxDpr, Math.max(1.0, nextDpr));
-    if (Math.abs(clamped - this.currentDpr) < 0.01) return;
-    this.currentDpr = clamped;
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    this.renderer.setPixelRatio(clamped);
-    this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
-    this.refreshCanvasRect();
-  }
-
   private onContextLost = (e: Event): void => {
     e.preventDefault();
     this.contextLost = true;
@@ -4825,7 +4807,6 @@ export class StudySceneEngine {
         pY,
         this.reducedMotion,
         windowVisible,
-        this.station === 'window',
       );
     }
 
@@ -4838,11 +4819,22 @@ export class StudySceneEngine {
     }
 
     // 4. Four Stacked Books physical slide-out
+    let bottomBookSlide = 0;
     this.bookNodes.forEach((b) => {
-      const targetSlide = b.selected && this.station === 'books' ? 0.042 : b.hover ? 0.022 : 0.0;
+      const isBottom = b.node.name === 'Hero_StackBook_0';
+      const targetSlide = isBottom
+        ? (b.selected && this.station === 'books' ? 0.032 : b.hover ? 0.009 : 0.0)
+        : (b.selected && this.station === 'books' ? 0.042 : b.hover ? 0.022 : 0.0);
       b.currentSlide = THREE.MathUtils.damp(b.currentSlide, targetSlide, 10.0, dt);
       b.node.position.z = b.baseZ + b.currentSlide;
+      if (isBottom) bottomBookSlide = b.currentSlide;
     });
+    if (this.folioRoot) {
+      // Keep crisp physical clearance (~7.2 mm) when the bottom volume slides forward,
+      // with zero push on hover and >2.2 cm remaining clear of the desk spectacles (`z = 0.2016`).
+      const folioPush = Math.max(0, bottomBookSlide - 0.009) * 1.12;
+      this.folioRoot.position.z = this.folioBaseZ + folioPush;
+    }
 
     // 4B. Sculpted Adidas Adizero Shoes physical pull-out & angled inspection!
     this.shoeNodes.forEach((s, i) => {
@@ -5171,39 +5163,6 @@ export class StudySceneEngine {
       this.renderer.render(this.glassesLensScene, this.camera);
     } else if (this.glassesWornRig) {
       this.glassesWornRig.visible = false;
-    }
-
-    // Smooth adaptive DPR scaler: prioritize steady 60 FPS during active motion.
-    if (this.entryComplete && !this.idlePacing && !document.hidden) {
-      this.activeFrameCount += 1;
-      const frameMs = frameSeconds * 1000;
-      if (frameMs > 0 && frameMs < 200) {
-        this.activeFrameEma = this.activeFrameEma * 0.88 + frameMs * 0.12;
-      }
-      if (this.activeFrameCount > 20) {
-        const tiers = DPR_TIERS.filter((t) => t <= this.maxDpr + 0.001);
-        const curIdx = tiers.findIndex((t) => Math.abs(t - this.currentDpr) < 0.05);
-        if (this.activeFrameEma > 19.5) {
-          this.slowFrameStreak += 1;
-          this.fastFrameStreak = 0;
-          if (this.slowFrameStreak >= 24 && curIdx >= 0 && curIdx < tiers.length - 1 && now - this.lastDprChangeMs > 2500) {
-            this.lastDprChangeMs = now;
-            this.slowFrameStreak = 0;
-            this.applyPixelRatio(tiers[curIdx + 1]);
-          }
-        } else if (this.activeFrameEma < 11.5) {
-          this.fastFrameStreak += 1;
-          this.slowFrameStreak = 0;
-          if (this.fastFrameStreak >= 90 && curIdx > 0 && now - this.lastDprChangeMs > 6000) {
-            this.lastDprChangeMs = now;
-            this.fastFrameStreak = 0;
-            this.applyPixelRatio(tiers[curIdx - 1]);
-          }
-        } else {
-          this.slowFrameStreak = 0;
-          this.fastFrameStreak = 0;
-        }
-      }
     }
 
     this.frameCounter += 1;

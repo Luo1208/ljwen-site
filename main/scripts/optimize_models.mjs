@@ -1,9 +1,10 @@
 /**
  * Safe GLB optimizer for 空想阁 · LJWen V2 (`main/public/models/study_*_v8.glb`):
- * - Resizes oversized secondary/normal/ARM textures conservatively (512px max)
- *   while preserving crisp hero focal textures (768px max, WebP q78).
+ * - Preserves 100% native pixel dimensions for every texture painted by `lettering.js` / `bench.js`
+ *   AND every close-up artwork/print/engraving texture (re-encoding WebP q84 only if smaller).
+ * - Resizes only background furniture/floor/normal/ARM/roughness maps conservatively (512px max, WebP q74).
  * - Deduplicates accessors/textures, preserves ALL `TEXCOORD_1` (`uv1`) attributes,
- *   node names, and mesh names, and re-packs with quantize + EXT_meshopt_compression.
+ *   node names, and mesh names, and re-packs with high-precision quantize + EXT_meshopt_compression.
  * - Reports exact before/after raw & gzip sizes.
  */
 import fs from 'node:fs';
@@ -18,16 +19,36 @@ import sharp from 'sharp';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUB_MDL = path.join(ROOT, 'public', 'models');
 
-const HERO_TEXTURES = new Set([
+// NEVER resize these: lettering.js/bench.js draw onto them with native pixel coordinates,
+// or they are close-up focal artworks/prints/engravings inspected in detail.
+const PRESERVE_NATIVE_SIZE_TEXTURES = new Set([
   'hero_4books_v7_atlas',
-  'starry_night_v12_albedo',
-  'hero_vingegaard',
-  'poster_gta6_leonida',
-  'cat_tabby_v8_albedo',
-  'shelf_books_atlas',
-  'ball_trionda_2026_albedo',
   'taped_poster_v2_albedo',
+  'personal_pb_frame',
+  'pin_note_sub120',
+  'pin_note_quote',
+  'pin_note_starcard',
+  'pin_note_todo',
+  'pin_note_receipt',
+  'pin_note_ticket',
+  'walkie_label',
+  'poster_gta6_leonida',
+  'hero_messi',
+  'hero_osako',
+  'hero_vingegaard',
+  'huashan_sunrise_frame',
+  'starry_night_v12_albedo',
+  'ballon_dor_engraving_v14_albedo',
+  'ballon_dor_engraving_v14_normal',
+  'ballon_dor_engraving_v14_rough',
+  'alphabet_wall_v12',
+  'keyboard_blackberry_75_atlas',
+  'tomorrow_tape',
+  'chime_catcher_v12',
+  'shelf_books_atlas',
   'sticky_note_v2',
+  'cat_tabby_v8_albedo',
+  'ball_trionda_2026_albedo',
 ]);
 
 function countUv1Prims(doc) {
@@ -75,12 +96,12 @@ for (const name of models) {
     const rawImg = tex.getImage();
     if (!rawImg || rawImg.byteLength < 1024) continue;
     const tName = tex.getName() || '';
-    const isHero = HERO_TEXTURES.has(tName);
-    const maxDim = isHero ? 768 : 512;
-    const quality = isHero ? 78 : 72;
+    const keepNative = PRESERVE_NATIVE_SIZE_TEXTURES.has(tName);
+    const maxDim = 512;
+    const quality = keepNative ? 84 : 74;
     const orig = Buffer.from(rawImg);
     const meta = await sharp(orig).metadata();
-    const needsResize = (meta.width || 0) > maxDim || (meta.height || 0) > maxDim;
+    const needsResize = !keepNative && ((meta.width || 0) > maxDim || (meta.height || 0) > maxDim);
     const pipeline = sharp(orig);
     if (needsResize) {
       pipeline.resize({ width: maxDim, height: maxDim, fit: 'inside', withoutEnlargement: true });
@@ -96,9 +117,9 @@ for (const name of models) {
   await doc.transform(
     dedup(),
     quantize({
-      quantizePosition: 12,
-      quantizeNormal: 8,
-      quantizeTexcoord: 12,
+      quantizePosition: 14,
+      quantizeNormal: 10,
+      quantizeTexcoord: 14,
     }),
     meshopt({ encoder: MeshoptEncoder, level: 'high' }),
   );
