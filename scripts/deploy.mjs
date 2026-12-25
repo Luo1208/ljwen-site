@@ -14,9 +14,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { runBuildAll } from './build-all.mjs';
+import { isExecutedDirectly } from './cli-utils.mjs';
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -271,8 +271,7 @@ export async function runDeploy({
   }
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isExecutedDirectly(import.meta.url)) {
   runDeploy(parseDeployArgs(process.argv.slice(2))).catch((err) => {
     console.error(`[ERROR] ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);

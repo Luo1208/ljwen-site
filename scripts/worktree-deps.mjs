@@ -21,7 +21,8 @@ import {
   unlinkSync,
 } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+
+import { isExecutedDirectly } from './cli-utils.mjs';
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -183,8 +184,7 @@ export function runWorktreeDeps({
   return { linked, unlinked, skipped };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isExecutedDirectly(import.meta.url)) {
   try {
     runWorktreeDeps(parseWorktreeDepsArgs(process.argv.slice(2)));
   } catch (err) {

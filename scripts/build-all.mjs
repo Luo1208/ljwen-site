@@ -11,7 +11,8 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+
+import { buildNpmInvocation, isExecutedDirectly } from './cli-utils.mjs';
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -54,8 +55,9 @@ export function mirrorDirectory(srcDir, targetDir) {
 }
 
 function defaultRunCommand(cmd, args, options) {
-  if (process.platform === 'win32' && cmd === 'npm') {
-    execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm', ...args], {
+  if (cmd === 'npm') {
+    const inv = buildNpmInvocation(args);
+    execFileSync(inv.command, inv.args, {
       stdio: 'inherit',
       ...options,
     });
@@ -101,8 +103,7 @@ export function runBuildAll({
   logger.log('\n[DONE] Full workspace build succeeded -> main/dist/');
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isExecutedDirectly(import.meta.url)) {
   try {
     runBuildAll(parseBuildAllArgs(process.argv.slice(2)));
   } catch (err) {

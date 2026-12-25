@@ -542,3 +542,30 @@ describe('scripts/deploy.mjs: error & full-deploy seams', () => {
     }
   });
 });
+
+describe('scripts/cli-utils.mjs: symlink-safe CLI entrypoint detection', () => {
+  it('detects direct execution even when invoked through a symlinked directory path', async () => {
+    const { isExecutedDirectly } = await import('./cli-utils.mjs');
+    const tmp = makeTempDir('ljwen-symlink-main-');
+    try {
+      const realDir = path.join(tmp, 'real-dir');
+      const linkDir = path.join(tmp, 'link-dir');
+      mkdirSync(realDir, { recursive: true });
+      const scriptFile = path.join(realDir, 'tool.mjs');
+      writeFileSync(scriptFile, 'export {};\n');
+
+      const { symlinkSync } = await import('node:fs');
+      const { pathToFileURL } = await import('node:url');
+      symlinkSync(realDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+      const metaUrl = pathToFileURL(scriptFile).href;
+      const viaLink = path.join(linkDir, 'tool.mjs');
+      assert.equal(isExecutedDirectly(metaUrl, viaLink), true);
+      assert.equal(isExecutedDirectly(metaUrl, scriptFile), true);
+      assert.equal(isExecutedDirectly(metaUrl, path.join(realDir, 'other.mjs')), false);
+      assert.equal(isExecutedDirectly(metaUrl, undefined), false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

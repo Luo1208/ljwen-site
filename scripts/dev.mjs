@@ -10,7 +10,8 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+
+import { buildNpmInvocation, isExecutedDirectly } from './cli-utils.mjs';
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -65,16 +66,11 @@ export function resolveDevTargetDir(rootDir, target = 'main') {
 
 export function runDev({ rootDir = DEFAULT_ROOT, target = 'main' } = {}) {
   const dir = resolveDevTargetDir(rootDir, target);
-  const result =
-    process.platform === 'win32'
-      ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'npm', 'run', 'dev'], {
-          cwd: dir,
-          stdio: 'inherit',
-        })
-      : spawnSync('npm', ['run', 'dev'], {
-          cwd: dir,
-          stdio: 'inherit',
-        });
+  const inv = buildNpmInvocation(['run', 'dev']);
+  const result = spawnSync(inv.command, inv.args, {
+    cwd: dir,
+    stdio: 'inherit',
+  });
 
   if (result.error) {
     throw result.error;
@@ -82,8 +78,7 @@ export function runDev({ rootDir = DEFAULT_ROOT, target = 'main' } = {}) {
   return result.status ?? 0;
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isExecutedDirectly(import.meta.url)) {
   try {
     const code = runDev(parseDevArgs(process.argv.slice(2)));
     process.exit(code);
