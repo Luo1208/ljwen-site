@@ -13,12 +13,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
+import { buildNpmInvocation, isExecutedDirectly } from './cli-utils.mjs';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
-const FULL = process.argv.includes('--full');
-const TESTS_ONLY = process.argv.includes('--tests-only');
-const RUN_GUARDRAILS = !TESTS_ONLY;
-const RUN_TSC = FULL && !TESTS_ONLY;
-const RUN_TESTS = FULL || TESTS_ONLY || process.argv.includes('--with-tests');
 
 const SKIP_DIRS = new Set([
   '.git',
@@ -41,12 +38,40 @@ const MAX_TRACKED_BYTES = 10 * 1024 * 1024; // 10 MB single-file ceiling
 const PRIVATE_KEY_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const PHONE_RE = /(?<!\d)1[3-9]\d{9}(?!\d)/;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const LOCAL_USER_PATH_RE = /(?:[A-Za-z]:[\\/](?:Users|nvm4w|Program Files|Note)[\\/][^\s"'`]+|AI_agent[\\/]网站设计)/i;
+const LOCAL_USER_PATH_RE =
+  /(?:[A-Za-z]:[\\/](?:Users|nvm4w|Program Files|Note)[\\/][^\s"'`]+|AI_agent[\\/]网站设计|\/Users\/[A-Za-z0-9._-]+\/|\/Volumes\/MacData\/)/i;
 const PUBLIC_CDN_RE = /https?:\/\/(?:fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com)/i;
 const PUBLIC_IPV4_RE = /\b(?!(?:127\.0\.0\.1|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+))(?:\d{1,3}\.){3}\d{1,3}\b/g;
 
 // Allowed placeholder/example emails & non-IP version strings
 const ALLOWED_EMAILS = new Set(['me@ljwen.com']);
+const NOREPLY_EMAIL_RE = /^[A-Za-z0-9._%+-]+@users\.noreply\.github\.com$/i;
+
+export function isAllowedGitAuthorEmail(email) {
+  return NOREPLY_EMAIL_RE.test(String(email || '').trim());
+}
+
+export function hasLocalUserPath(text) {
+  return LOCAL_USER_PATH_RE.test(text);
+}
+
+export function validatePreCommitHook({ content, gitIndexLine }) {
+  const errors = [];
+  if (String(content || '').includes('\r\n')) {
+    errors.push('.githooks/pre-commit contains CRLF line endings (must be LF)');
+  }
+  if (!/^100755\s/.test(String(gitIndexLine || '').trim())) {
+    errors.push('.githooks/pre-commit Git index mode must be 100755 (executable)');
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function runGuardrailsCli(argv = process.argv.slice(2)) {
+const FULL = argv.includes('--full');
+const TESTS_ONLY = argv.includes('--tests-only');
+const RUN_GUARDRAILS = !TESTS_ONLY;
+const RUN_TSC = FULL && !TESTS_ONLY;
+const RUN_TESTS = FULL || TESTS_ONLY || argv.includes('--with-tests');
 
 const failures = [];
 const passes = [];
@@ -131,7 +156,7 @@ if (RUN_GUARDRAILS) {
         }
       }
     }
-    if (LOCAL_USER_PATH_RE.test(text)) {
+    if (hasLocalUserPath(text)) {
       localPathHits.push(rel);
     }
     if (
@@ -185,6 +210,37 @@ if (RUN_GUARDRAILS) {
       if (forbiddenTracked.length) {
         failures.push(`  Forbidden tracked files: ${forbiddenTracked.slice(0, 10).join(', ')}`);
       }
+
+      // Enforce public-repo GitHub noreply commit author email (AGENTS.md redline #1)
+      let authorEmail = '';
+      try {
+        authorEmail = execFileSync('git', ['config', 'user.email'], { cwd: ROOT, encoding: 'utf8' }).trim();
+      } catch {
+        authorEmail = '';
+      }
+      check(
+        isAllowedGitAuthorEmail(authorEmail),
+        'Git user.email uses GitHub noreply address (*@users.noreply.github.com)',
+      );
+
+      // Enforce .githooks/pre-commit stays LF and executable (100755) across macOS/Windows
+      const preCommitPath = path.join(ROOT, '.githooks', 'pre-commit');
+      const preCommitContent = existsSync(preCommitPath) ? readFileSync(preCommitPath, 'utf8') : '';
+      const preCommitStage = execFileSync(
+        'git',
+        ['ls-files', '--stage', '--', '.githooks/pre-commit'],
+        { cwd: ROOT, encoding: 'utf8' },
+      ).trim();
+      const hookCheck = validatePreCommitHook({
+        content: preCommitContent,
+        gitIndexLine: preCommitStage,
+      });
+      check(
+        hookCheck.ok,
+        hookCheck.ok
+          ? '.githooks/pre-commit has LF line endings and executable mode 100755'
+          : `.githooks/pre-commit hygiene failed: ${hookCheck.errors.join('; ')}`,
+      );
     } catch (err) {
       failures.push(`git ls-files failed: ${err.message}`);
     }
@@ -275,9 +331,9 @@ if (RUN_TSC) {
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
     if (!pkg.scripts?.lint) return;
     try {
-      execFileSync('npm', ['run', 'lint'], {
+      const inv = buildNpmInvocation(['run', 'lint']);
+      execFileSync(inv.command, inv.args, {
         cwd: projectDir,
-        shell: process.platform === 'win32',
         stdio: 'pipe',
       });
       check(true, `Lint passed: ${label}`);
@@ -339,3 +395,8 @@ for (const f of failures) console.error(`[FAIL] ${f}`);
 
 console.log(`\nGuardrails summary: ${passes.length} passed, ${failures.length} failed.`);
 process.exit(failures.length ? 1 : 0);
+}
+
+if (isExecutedDirectly(import.meta.url)) {
+  runGuardrailsCli();
+}

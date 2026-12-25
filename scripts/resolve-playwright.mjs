@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+import { buildNpmInvocation } from './cli-utils.mjs';
+
 const require = createRequire(import.meta.url);
 
 function tryRequire(target) {
@@ -35,9 +37,9 @@ export function loadPlaywright() {
   }
 
   try {
-    const globalRoot = execFileSync('npm', ['root', '-g'], {
+    const inv = buildNpmInvocation(['root', '-g']);
+    const globalRoot = execFileSync(inv.command, inv.args, {
       encoding: 'utf8',
-      shell: process.platform === 'win32',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
     if (globalRoot) {
