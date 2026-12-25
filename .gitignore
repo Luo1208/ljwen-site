@@ -3,7 +3,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 
-# 子站同步到主站的派生构建副本（唯一数据源在 subsites/<slug>/，由 scripts/build-all.ps1 生成）
+# 子站同步到主站的派生构建副本（唯一数据源在 subsites/<slug>/，由 scripts/build-all.mjs 生成）
 /main/public/xinggui/
 
 # 黑胶曲目音频（留存本机与线上服务器，不推入公开 GitHub 仓库）

@@ -34,7 +34,7 @@
 
 > 环境要求：Node.js `>= 20`（推荐 24 LTS）；如需重新裁剪字体另需 Python `3.12` + `fontTools`。
 
-```powershell
+```bash
 # 1. 启用本仓提交前守卫钩子（隐私脱敏 / 零外链 / 数据契约校验）
 git config core.hooksPath .githooks
 
@@ -43,17 +43,18 @@ npm --prefix main ci
 npm --prefix subsites/xinggui ci
 
 # 3. 全量构建（自动编子站 -> 镜像至主站 -> 编主站 -> 跑守卫）
-pwsh -File scripts/build-all.ps1
+node scripts/build-all.mjs
 
 # 4. 本地开发预览（主站默认 127.0.0.1:4393）
-pwsh -File scripts/dev.ps1
-# 或预览子站：pwsh -File scripts/dev.ps1 -Target xinggui
+node scripts/dev.mjs
+# 或预览子站：node scripts/dev.mjs --target xinggui
+# （Windows 下原 pwsh -File scripts/*.ps1 转发壳仍保持兼容）
 ```
 
 ### 关于本地黑胶音频与部署配置
 
 - 为保持公开仓库零版权风险与零凭据泄露，黑胶曲目音频（`main/public/audio/vinyl/*.mp3`）与私有部署配置（`.env.deploy`）均已被 `.gitignore` 排除；未放置音频文件时站点仍可正常构建运行。
-- 如需部署至自有静态服务器，复制 `.env.deploy.example` 为 `.env.deploy` 并填入目标 SSH 别名与静态目录后运行 `pwsh -File scripts/deploy.ps1`。
+- 如需部署至自有静态服务器，复制 `.env.deploy.example` 为 `.env.deploy` 并填入目标 SSH 别名与静态目录后运行 `node scripts/deploy.mjs`（本地校验打包干跑加 `--dry-run`）。
 
 ---
 

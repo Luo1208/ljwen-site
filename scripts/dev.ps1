@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Start local dev server for main site or a specific subsite.
+  Windows PowerShell compatibility wrapper for scripts/dev.mjs.
 .EXAMPLE
   pwsh -File scripts/dev.ps1
   pwsh -File scripts/dev.ps1 -Target xinggui
@@ -10,21 +10,5 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-
-if ($Target -eq 'main') {
-  $dir = Join-Path $Root 'main'
-} else {
-  $dir = Join-Path $Root "subsites\$Target"
-}
-
-if (-not (Test-Path (Join-Path $dir 'package.json'))) {
-  throw "Target '$Target' not found at $dir"
-}
-
-Push-Location $dir
-try {
-  npm run dev
-} finally {
-  Pop-Location
-}
+& node (Join-Path $PSScriptRoot 'dev.mjs') --target $Target
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

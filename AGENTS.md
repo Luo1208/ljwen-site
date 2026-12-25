@@ -34,12 +34,13 @@
 
 ## 标准工作流命令
 
-```powershell
-pwsh -File scripts/dev.ps1                      # 本地开发预览主站（子站加 -Target xinggui）
-pwsh -File scripts/build-all.ps1                # 全量构建：自动编全部子站并镜像 -> 编主站 -> 跑守卫
+```bash
+node scripts/dev.mjs                            # 本地开发预览主站（子站加 --target xinggui）
+node scripts/build-all.mjs                      # 全量构建：自动编全部子站并镜像 -> 编主站 -> 跑守卫
 node scripts/check_guardrails.mjs --full        # 守卫 + 主子站双端 tsc 类型检查 + 项目 lint（如 oxlint）+ Node 单元测试
 node main/scripts/check-production.mjs          # 模拟无 SPA fallback 静态服的 Playwright 实机验收
-pwsh -File scripts/deploy.ps1                   # 读取 .env.deploy 安全更新远程静态目录并验证 HTTP 200
+node scripts/deploy.mjs                         # 读取 .env.deploy 安全更新远程静态目录并验证 HTTP 200（干跑加 --dry-run）
+# 注：Windows 仍保留 scripts/*.ps1 兼容转发壳，旧调用方式零破坏
 ```
 
 ## 工程红线
@@ -47,4 +48,4 @@ pwsh -File scripts/deploy.ps1                   # 读取 .env.deploy 安全更�
 1. **公开仓脱敏与提交身份**：对外仅公开 `me@ljwen.com` 与 `https://github.com/Luo1208`；Git 作者邮箱保持为 GitHub noreply 地址（其余隐私/外链/本机路径由 `.githooks/pre-commit` 自动拦截）。
 2. **本地自托管字体**：改中文文案后须重跑字体子集脚本核验 0 缺字。
 3. **双模式零回归**：保持 LO-FI / `< 960px` / 软渲染器 0 字节拉取 Three.js 与 3D 资产。
-4. **安全部署边界**：`scripts/deploy.ps1` 仅原地刷新远程静态目录（保护 Docker bind-mount inode），保持服务端 `Caddyfile` 不变。
+4. **安全部署边界**：`scripts/deploy.mjs`（及 `deploy.ps1` 转发壳）仅原地刷新远程静态目录（保护 Docker bind-mount inode），保持服务端 `Caddyfile` 不变。

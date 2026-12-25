@@ -313,9 +313,10 @@ if (RUN_TESTS) {
   const unitTests = [
     ...collectUnitTests(path.join(ROOT, 'main', 'tests')),
     ...collectUnitTests(path.join(ROOT, 'shared')),
+    ...collectUnitTests(path.join(ROOT, 'scripts')),
   ];
   if (unitTests.length === 0) {
-    check(false, 'No Node unit test files found under main/tests/ or shared/');
+    check(false, 'No Node unit test files found under main/tests/, shared/, or scripts/');
   } else {
     try {
       execFileSync(process.execPath, ['--test', ...unitTests], { cwd: ROOT, stdio: 'pipe' });
