@@ -11,26 +11,27 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 
-import { buildNpmInvocation, isExecutedDirectly } from './cli-utils.mjs';
+import { buildNpmInvocation, runCliMain } from './cli-utils.mjs';
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '..');
 
 export function parseBuildAllArgs(argv) {
-  let skipSubsites = false;
-  let skipGuardrails = false;
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      'skip-subsites': { type: 'boolean', default: false },
+      'skip-guardrails': { type: 'boolean', default: false },
+    },
+  });
 
-  for (const arg of argv) {
-    if (arg === '--skip-subsites') {
-      skipSubsites = true;
-    } else if (arg === '--skip-guardrails') {
-      skipGuardrails = true;
-    } else {
-      throw new Error(`Unknown argument for build-all.mjs: ${arg}`);
-    }
-  }
-
-  return { skipSubsites, skipGuardrails };
+  return {
+    skipSubsites: values['skip-subsites'],
+    skipGuardrails: values['skip-guardrails'],
+  };
 }
 
 export function discoverSubsites(subsitesRoot) {
@@ -103,11 +104,6 @@ export function runBuildAll({
   logger.log('\n[DONE] Full workspace build succeeded -> main/dist/');
 }
 
-if (isExecutedDirectly(import.meta.url)) {
-  try {
-    runBuildAll(parseBuildAllArgs(process.argv.slice(2)));
-  } catch (err) {
-    console.error(`[ERROR] ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
-  }
-}
+runCliMain(import.meta.url, () => {
+  runBuildAll(parseBuildAllArgs(process.argv.slice(2)));
+});

@@ -10,39 +10,33 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 
-import { buildNpmInvocation, isExecutedDirectly } from './cli-utils.mjs';
+import { buildNpmInvocation, runCliMain } from './cli-utils.mjs';
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '..');
 
 export function parseDevArgs(argv) {
-  let target = 'main';
-  let positionalSeen = false;
+  const { values, positionals } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: true,
+    options: {
+      target: { type: 'string', short: 't' },
+    },
+  });
 
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--target' || arg === '-t') {
-      const next = argv[i + 1];
-      if (!next || next.startsWith('-')) {
-        throw new Error(`Missing value for ${arg}`);
-      }
-      target = next;
-      i++;
-    } else if (arg.startsWith('--target=')) {
-      const value = arg.slice('--target='.length);
-      if (!value) throw new Error('Missing value for --target');
-      target = value;
-    } else if (arg.startsWith('-')) {
-      throw new Error(`Unknown argument for dev.mjs: ${arg}`);
-    } else if (!positionalSeen) {
-      target = arg;
-      positionalSeen = true;
-    } else {
-      throw new Error(`Unexpected extra argument for dev.mjs: ${arg}`);
-    }
+  if (values.target !== undefined && !values.target.trim()) {
+    throw new Error('Missing value for --target');
+  }
+  if (values.target !== undefined && positionals.length > 0) {
+    throw new Error(`Unexpected extra argument for dev.mjs: ${positionals[0]}`);
+  }
+  if (positionals.length > 1) {
+    throw new Error(`Unexpected extra argument for dev.mjs: ${positionals[1]}`);
   }
 
-  return { target };
+  return { target: values.target ?? positionals[0] ?? 'main' };
 }
 
 export function resolveDevTargetDir(rootDir, target = 'main') {
@@ -78,12 +72,4 @@ export function runDev({ rootDir = DEFAULT_ROOT, target = 'main' } = {}) {
   return result.status ?? 0;
 }
 
-if (isExecutedDirectly(import.meta.url)) {
-  try {
-    const code = runDev(parseDevArgs(process.argv.slice(2)));
-    process.exit(code);
-  } catch (err) {
-    console.error(`[ERROR] ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
-  }
-}
+runCliMain(import.meta.url, () => runDev(parseDevArgs(process.argv.slice(2))));

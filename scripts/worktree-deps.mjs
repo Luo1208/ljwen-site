@@ -16,13 +16,13 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  realpathSync,
   symlinkSync,
   unlinkSync,
 } from 'node:fs';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 
-import { isExecutedDirectly } from './cli-utils.mjs';
+import { runCliMain, safeRealpath } from './cli-utils.mjs';
 
 const DEFAULT_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -34,29 +34,21 @@ function normalizeAction(value) {
 }
 
 export function parseWorktreeDepsArgs(argv) {
-  let action = 'Link';
-  let sourceRoot = '';
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      action: { type: 'string', short: 'a' },
+      'source-root': { type: 'string', short: 's' },
+    },
+  });
 
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === '--action' || arg === '-a') {
-      const next = argv[i + 1];
-      if (!next || next.startsWith('-')) throw new Error(`Missing value for ${arg}`);
-      action = normalizeAction(next);
-      i++;
-    } else if (arg.startsWith('--action=')) {
-      action = normalizeAction(arg.slice('--action='.length));
-    } else if (arg === '--source-root' || arg === '-s') {
-      const next = argv[i + 1];
-      if (!next || next.startsWith('-')) throw new Error(`Missing value for ${arg}`);
-      sourceRoot = next;
-      i++;
-    } else if (arg.startsWith('--source-root=')) {
-      sourceRoot = arg.slice('--source-root='.length);
-    } else {
-      throw new Error(`Unknown argument for worktree-deps.mjs: ${arg}`);
-    }
+  const action = values.action !== undefined ? normalizeAction(values.action) : 'Link';
+  if (values['source-root'] !== undefined && !values['source-root'].trim()) {
+    throw new Error('Missing value for --source-root');
   }
+  const sourceRoot = values['source-root'] ?? '';
 
   return { action, sourceRoot };
 }
@@ -72,16 +64,12 @@ export function parsePrimaryWorktreeFromPorcelain(stdout) {
 }
 
 export function normalizePathForCompare(pathValue, platform = process.platform) {
-  let resolved = pathValue;
-  if (platform === process.platform) {
-    try {
-      resolved = realpathSync(pathValue);
-    } catch {
-      resolved = path.resolve(pathValue);
-    }
-  } else {
-    resolved = platform === 'win32' ? path.win32.normalize(pathValue) : path.posix.normalize(pathValue);
-  }
+  const resolved =
+    platform === process.platform
+      ? safeRealpath(pathValue)
+      : platform === 'win32'
+        ? path.win32.normalize(pathValue)
+        : path.posix.normalize(pathValue);
   const trimmed = resolved.replace(/[\\/]+$/, '');
   return platform === 'win32' || platform === 'darwin' ? trimmed.toLowerCase() : trimmed;
 }
@@ -107,17 +95,17 @@ export function runWorktreeDeps({
   action = 'Link',
   currentRoot = DEFAULT_ROOT,
   sourceRoot = '',
-  platform = process.platform,
   logger = console,
 } = {}) {
   const normalizedAction = normalizeAction(action);
   const resolvedCurrent = path.resolve(currentRoot);
   const resolvedSource = path.resolve(sourceRoot || resolvePrimaryWorktree(resolvedCurrent));
 
-  if (
-    normalizePathForCompare(resolvedCurrent, platform) ===
-    normalizePathForCompare(resolvedSource, platform)
-  ) {
+  if (!existsSync(resolvedSource)) {
+    throw new Error(`Source root does not exist: ${resolvedSource}`);
+  }
+
+  if (normalizePathForCompare(resolvedCurrent) === normalizePathForCompare(resolvedSource)) {
     throw new Error(`Refusing to modify node_modules on the primary workspace: ${resolvedCurrent}`);
   }
 
@@ -161,7 +149,7 @@ export function runWorktreeDeps({
       }
 
       mkdirSync(path.dirname(dst), { recursive: true });
-      const linkType = platform === 'win32' ? 'junction' : 'dir';
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir';
       symlinkSync(src, dst, linkType);
       logger.log(`[LINKED] ${rel} -> ${src}`);
       linked.push(rel);
@@ -184,11 +172,6 @@ export function runWorktreeDeps({
   return { linked, unlinked, skipped };
 }
 
-if (isExecutedDirectly(import.meta.url)) {
-  try {
-    runWorktreeDeps(parseWorktreeDepsArgs(process.argv.slice(2)));
-  } catch (err) {
-    console.error(`[ERROR] ${err instanceof Error ? err.message : String(err)}`);
-    process.exit(1);
-  }
-}
+runCliMain(import.meta.url, () => {
+  runWorktreeDeps(parseWorktreeDepsArgs(process.argv.slice(2)));
+});
